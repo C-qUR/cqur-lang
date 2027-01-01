@@ -1,5 +1,6 @@
 import argparse, json, shlex, sys
 from pathlib import Path
+from auto_guard import DEFAULT_POLICY, default_client_configs, restore_mcp_config, wrap_mcp_config
 from bandpass_checker import InvariantError, verify_and_lower
 from blood_emitter import emit_blood
 from c23_emitter import emit_c23
@@ -9,7 +10,8 @@ from mcp_bridge import emit_mcp_bridge
 from mcp_proxy import run_mcp_proxy
 from parser import ParseError, Parser
 
-VERSION = "0.6.0"
+VERSION = "0.7.0"
+REPO_DIR = Path(__file__).resolve().parent
 
 def explain_ir(ir: dict) -> str:
     out = [f"Spec:      {ir['spec_id']}", f"IR-SHA256: {ir['ir_sha256']}", f"Membranes: {len(ir['membranes'])}"]
@@ -18,10 +20,25 @@ def explain_ir(ir: dict) -> str:
         out.append(f"Verb {v['name']} [@band({v['band']})] uses={v['uses']} :: {stages}")
     return "\n".join(out)
 
+def _resolve_source(source: str | None, preset: str | None) -> str:
+    if preset:
+        p_map = {"blender": "blender_guard.cqur", "fs": "fs_guard.cqur", "git": "git_audit.cqur", "mcp": "mcp_pipeline.cqur"}
+        if preset in p_map:
+            return (REPO_DIR / "examples" / p_map[preset]).read_text(encoding="utf-8")
+        if preset == "safe-default":
+            return DEFAULT_POLICY
+        raise FileNotFoundError(f"Unknown preset '{preset}' (choose: blender, fs, git, mcp, safe-default)")
+    assert source is not None
+    return Path(source).read_text(encoding="utf-8")
+
 def main() -> int:
     ap = argparse.ArgumentParser(prog="cqurc", description=f"C-qUR Language Compiler v{VERSION}")
     ap.add_argument("source", nargs="?", help="Path to .cqur source file")
     ap.add_argument("--version", action="version", version=f"cqurc {VERSION}")
+    ap.add_argument("--preset", metavar="NAME", help="Use built-in policy preset (blender, fs, git, mcp, safe-default)")
+    ap.add_argument("--auto-guard", action="store_true", help="Auto-discover and wrap MCP client configs with C-qUR policies")
+    ap.add_argument("--restore-mcp", action="store_true", help="Restore original MCP client configs from .bak backups")
+    ap.add_argument("--config", metavar="MCP_JSON", help="Target specific MCP config JSON for --auto-guard / --restore-mcp")
     ap.add_argument("--verify-audit", metavar="AUDIT_JSONL", help="Verify hash-chained JSONL audit log integrity")
     ap.add_argument("--check", action="store_true", help="Verify H-01..H-05 invariants only")
     ap.add_argument("--ir", action="store_true", help="Emit canonical Hopper-IR JSON")
@@ -44,10 +61,25 @@ def main() -> int:
         except HopperRuntimeError as exc:
             print(str(exc), file=sys.stderr); return 2
 
-    if not args.source:
-        ap.error("the following arguments are required: source")
+    if args.auto_guard or args.restore_mcp:
+        targets = [Path(args.config)] if args.config else default_client_configs()
+        if not targets:
+            print("NO_MCP_CONFIGS_FOUND: pass --config <path/to/mcp.json> to target a specific config")
+            return 0
+        for cfg_path in targets:
+            if args.restore_mcp:
+                ok = restore_mcp_config(cfg_path)
+                print(f"{'RESTORED' if ok else 'NO_BACKUP'}: {cfg_path}")
+            else:
+                res = wrap_mcp_config(cfg_path, REPO_DIR)
+                print(json.dumps(res, indent=2))
+        return 0
 
-    src_text = Path(args.source).read_text(encoding="utf-8")
+    if not args.source and not args.preset:
+        ap.error("the following arguments are required: source (or --preset)")
+
+    src_text = _resolve_source(args.source, args.preset)
+    label = f"preset:{args.preset}" if args.preset else str(args.source)
     try:
         prog = Parser(tokenize(src_text)).parse_program()
         ir = verify_and_lower(prog)
@@ -81,7 +113,7 @@ def main() -> int:
         Path(args.emit_c).write_text(emit_c23(ir), encoding="utf-8")
         print(f"EMITTED_C23: {args.emit_c} (IR-SHA256={ir['ir_sha256'][:12]})")
     else:
-        print(f"CHECK_OK: {args.source} (IR-SHA256={ir['ir_sha256'][:12]})")
+        print(f"CHECK_OK: {label} (IR-SHA256={ir['ir_sha256'][:12]})")
     return 0
 
 if __name__ == "__main__":

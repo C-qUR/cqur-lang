@@ -1,0 +1,7 @@
+spec "C-qUR.AutoGuard.Default.v1"
+membrane DefaultJail { allow band 0..1; deny band 2..3; }
+atom Req { data: Slice<u8, 1..65536>, band: Band<0>, }
+intake req_in(arg0: Arg<1>) -> Req @uses(DefaultJail)
+verb pass_req(r: linear Req) -> Sealed @band(0) @uses(DefaultJail) {
+    r |> observe(check_bounds) |> seal(bytes > 0 && heat <= 60)
+}
