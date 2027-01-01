@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 from bandpass_checker import InvariantError, verify_and_lower
 from c23_emitter import emit_c23
+from mcp_bridge import emit_mcp_bridge
 from lexer import LexerError, tokenize
 from parser import ParseError, Parser
 
@@ -25,6 +26,7 @@ def main() -> int:
     ap.add_argument("--ir", action="store_true", help="Emit canonical Hopper-IR JSON")
     ap.add_argument("--explain", action="store_true", help="Print capability & provenance lineage")
     ap.add_argument("--emit-c", metavar="OUT_C", help="Write generated C23 source file")
+    ap.add_argument("--emit-mcp", metavar="OUT_PY", help="Write governed MCP JSON-RPC 2.0 bridge")
     args = ap.parse_args()
 
     src_text = Path(args.source).read_text(encoding="utf-8")
@@ -39,6 +41,9 @@ def main() -> int:
         print(explain_ir(ir))
     elif args.ir:
         print(json.dumps(ir, indent=2))
+    elif args.emit_mcp:
+        Path(args.emit_mcp).write_text(emit_mcp_bridge(ir), encoding="utf-8")
+        print(f"EMITTED_MCP: {args.emit_mcp} (IR-SHA256={ir['ir_sha256'][:12]})")
     elif args.emit_c:
         Path(args.emit_c).write_text(emit_c23(ir), encoding="utf-8")
         print(f"EMITTED_C23: {args.emit_c} (IR-SHA256={ir['ir_sha256'][:12]})")
