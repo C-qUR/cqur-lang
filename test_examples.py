@@ -26,5 +26,30 @@ class TestGovernanceExamples(unittest.TestCase):
                     bad_run = subprocess.run([str(exe), r"C:\Windows\System32\drivers\etc\hosts"], capture_output=True, text=True)
                     self.assertNotEqual(bad_run.returncode, 0)
 
+
+    def test_demo_and_audit_report(self):
+        import io, json, subprocess, sys, tempfile
+        from pathlib import Path
+        from bandpass_checker import verify_and_lower
+        from demo_report import format_audit_report
+        from lexer import tokenize
+        from mcp_proxy import run_mcp_proxy
+        from parser import Parser
+
+        out = subprocess.run([sys.executable, "cqurc.py", "--demo"], capture_output=True, text=True, check=True).stdout
+        self.assertIn("[ALLOWED]", out)
+        self.assertIn("[BLOCKED]", out)
+        self.assertIn("AUDIT_OK", out)
+
+        with tempfile.TemporaryDirectory(dir=".") as td:
+            aud = Path(td) / "rep.jsonl"
+            srv = Path(td) / "srv.py"
+            srv.write_text("import json, sys\nfor l in sys.stdin:\n m=json.loads(l)\n if 'id' in m: print(json.dumps({'jsonrpc':'2.0','id':m['id'],'result':{'ok':True}}), flush=True)\n", encoding="utf-8")
+            ir = verify_and_lower(Parser(tokenize(Path("examples/blender_guard.cqur").read_text(encoding="utf-8"))).parse_program())
+            req = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "get_scene_info", "arguments": {}}}) + "\n"
+            run_mcp_proxy(ir, [sys.executable, str(srv)], in_stream=io.StringIO(req), out_stream=io.StringIO(), audit_path=aud)
+            rep = format_audit_report(str(aud))
+            self.assertIn("AUDIT_OK", rep)
+
 if __name__ == "__main__":
     unittest.main()

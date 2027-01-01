@@ -3,6 +3,7 @@ from pathlib import Path
 from auto_guard import DEFAULT_POLICY, default_client_configs, inspect_mcp_status, restore_mcp_config, wrap_mcp_config
 from bandpass_checker import InvariantError, verify_and_lower
 from bench_runner import run_benchmark
+from demo_report import format_audit_report, run_demo
 from blood_emitter import emit_blood
 from c23_emitter import emit_c23
 from hopper_runner import HopperRuntimeError, run_governed_pipeline, verify_audit_log
@@ -11,7 +12,7 @@ from mcp_bridge import emit_mcp_bridge
 from mcp_proxy import run_mcp_proxy
 from parser import ParseError, Parser
 
-VERSION = "0.7.5"
+VERSION = "0.8.0"
 REPO_DIR = Path(__file__).resolve().parent
 SHARED_DIR = Path(sys.prefix) / "share" / "cqur-lang"
 
@@ -45,6 +46,8 @@ def main() -> int:
     ap.add_argument("--verify-audit", metavar="AUDIT_JSONL", help="Verify hash-chained JSONL audit log integrity")
     ap.add_argument("--check", action="store_true", help="Verify H-01..H-05 invariants only")
     ap.add_argument("--bench", action="store_true", help="Run 3-tier speed benchmark (Compiler IR, MCP Firewall, Native C23)")
+    ap.add_argument("--demo", action="store_true", help="Run live interactive demo showing allowed vs blocked MCP attacks")
+    ap.add_argument("--audit-report", help="Print human-readable summary of a verified JSONL audit log")
     ap.add_argument("--ir", action="store_true", help="Emit canonical Hopper-IR JSON")
     ap.add_argument("--explain", action="store_true", help="Print capability & provenance lineage")
     ap.add_argument("--emit-c", metavar="OUT_C", help="Write generated C23 source file")
@@ -82,6 +85,15 @@ def main() -> int:
             else:
                 res = wrap_mcp_config(cfg_path, REPO_DIR)
                 print(json.dumps(res, indent=2))
+        return 0
+
+    if args.demo:
+        d_src = _resolve_source(args.source, args.preset or "blender")
+        print(run_demo(d_src))
+        return 0
+
+    if args.audit_report:
+        print(format_audit_report(args.audit_report))
         return 0
 
     if args.bench:
