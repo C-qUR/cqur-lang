@@ -24,6 +24,23 @@ def verify_and_lower(prog: HopperProgram) -> Dict[str, Any]:
     effects: Dict[str, EffectDecl] = {e.name: e for e in prog.effects}
     atoms: Dict[str, Any] = {a.name: a for a in prog.atoms}
 
+    ir_intakes: List[Dict[str, Any]] = []
+    for inc in prog.intakes:
+        if inc.target_atom not in atoms:
+            raise InvariantError("H-02", "UNKNOWN_ATOM", inc.span, f"Intake '{inc.name}' targets unknown atom '{inc.target_atom}'", "Declare the target atom before intake.")
+        atom_obj = atoms[inc.target_atom]
+        min_b, max_b, atom_band = 1, 65536, 0
+        for f in atom_obj.fields:
+            if f.type_expr.startswith("Slice<") and ".." in f.type_expr:
+                rng = f.type_expr.split(",", 1)[1].rstrip(">")
+                lo, hi = rng.split("..", 1)
+                min_b, max_b = int(lo), int(hi)
+            elif f.type_expr.startswith("Band<"):
+                atom_band = int(f.type_expr.split("<", 1)[1].rstrip(">"))
+        inc_mems = [membranes[u] for u in inc.uses if u in membranes]
+        if not any(_membrane_permits(m, atom_band) for m in inc_mems):
+            raise InvariantError("H-02", "INTAKE_MEMBRANE_DENIED", inc.span, f"No membrane in intake '{inc.name}' allows band {atom_band}", "Attach a membrane with 'allow band 0..1;' to @uses(...).")
+        ir_intakes.append({"name": inc.name, "arg_index": inc.arg_index, "target_atom": inc.target_atom, "min_bytes": min_b, "max_bytes": max_b, "band": atom_band, "uses": inc.uses})
     ir_verbs: List[Dict[str, Any]] = []
     for v in prog.verbs:
         declared_mems = [membranes[u] for u in v.uses if u in membranes]
@@ -125,6 +142,7 @@ def verify_and_lower(prog: HopperProgram) -> Dict[str, Any]:
         "membranes": [asdict(m) for m in prog.membranes],
         "atoms": [asdict(a) for a in prog.atoms],
         "effects": [asdict(e) for e in prog.effects],
+        "intakes": ir_intakes,
         "verbs": ir_verbs,
     }
     canonical = json.dumps(ir_body, sort_keys=True, separators=(",", ":")).encode("ascii")

@@ -66,9 +66,17 @@ class VerbDecl:
     span: Span = Span(1, 1)
 
 @dataclass(frozen=True)
+class IntakeDecl:
+    name: str
+    arg_index: int
+    target_atom: str
+    uses: List[str]
+    span: Span = Span(1, 1)
+@dataclass(frozen=True)
 class HopperProgram:
     spec_id: str
     membranes: List[MembraneDecl]
     atoms: List[AtomDecl]
     effects: List[EffectDecl]
     verbs: List[VerbDecl]
+    intakes: List[IntakeDecl] = field(default_factory=list)

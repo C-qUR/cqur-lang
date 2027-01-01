@@ -1,7 +1,7 @@
 from typing import List, Optional, Tuple
 from ast_nodes import (
     AtomDecl, AtomField, EffectDecl, EffectOp, HopperProgram,
-    MembraneDecl, MembraneRule, PipeStage, Span, VerbDecl
+    IntakeDecl, MembraneDecl, MembraneRule, PipeStage, Span, VerbDecl
 )
 from tokens import Token
 
@@ -54,7 +54,7 @@ class Parser:
     def parse_program(self) -> HopperProgram:
         self.eat("KW", "spec", hint="Every .hopper file must start with: spec \"...\"")
         spec_id = self.eat("STRING", hint="Provide a root specification string").value
-        membranes, atoms, effects, verbs = [], [], [], []
+        membranes, atoms, effects, verbs, intakes = [], [], [], [], []
         while not self.at("EOF"):
             t = self.cur()
             if self.at("KW", "membrane"):
@@ -63,11 +63,13 @@ class Parser:
                 atoms.append(self.parse_atom())
             elif self.at("KW", "effect") or self.at("KW", "extern"):
                 effects.append(self.parse_effect())
+            elif self.at("KW", "intake"):
+                intakes.append(self.parse_intake())
             elif self.at("KW", "verb"):
                 verbs.append(self.parse_verb())
             else:
                 raise ParseError(f"Unexpected token '{t.value}'", t, hint="Use membrane, atom, effect, or verb.")
-        return HopperProgram(spec_id=spec_id, membranes=membranes, atoms=atoms, effects=effects, verbs=verbs)
+        return HopperProgram(spec_id=spec_id, membranes=membranes, atoms=atoms, effects=effects, verbs=verbs, intakes=intakes)
 
     def parse_membrane(self) -> MembraneDecl:
         kw = self.eat("KW", "membrane")
@@ -191,3 +193,19 @@ class Parser:
                     stages.append(PipeStage(kind="transform", verb_name=fn, span=Span(pt.line, pt.col)))
         self.eat("RBRACE")
         return VerbDecl(name=name, params=params, ret_type=ret_t, band=band, uses=uses, stages=stages, span=Span(kw.line, kw.col))
+
+    def parse_intake(self) -> IntakeDecl:
+        kw = self.eat("KW", "intake")
+        name = self.eat("IDENT").value
+        self.eat("LPAREN"); self.eat("IDENT"); self.eat("COLON"); self.eat("IDENT", "Arg")
+        self.eat("LT"); idx = int(self.eat("INT").value); self.eat("GT"); self.eat("RPAREN")
+        self.eat("ARROW"); target = self.eat("IDENT").value
+        uses: List[str] = []
+        if self.at("AT"):
+            self.eat("AT"); self.eat("IDENT", "uses"); self.eat("LPAREN")
+            while not self.at("RPAREN") and not self.at("EOF"):
+                uses.append(self.eat("IDENT").value)
+                if self.at("COMMA"):
+                    self.eat("COMMA")
+            self.eat("RPAREN")
+        return IntakeDecl(name=name, arg_index=idx, target_atom=target, uses=uses, span=Span(kw.line, kw.col))
