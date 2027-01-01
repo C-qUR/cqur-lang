@@ -84,3 +84,5 @@ MIT License -- Copyright (c) 2027 C-qUR.
 - **Central Fleet Compliance Console (`--telemetry-url` / `--endpoint-id`):** Aggregate real-time `ALLOWED` and `BLOCKED` cryptographic receipts into a persistent SQLite console with instant search, verdict filtering, and one-click CSV reports for SOC 2 / ISO / HIPAA audits.
 
 **Commercial Licensing & Enterprise Evaluation:** Contact **caleb@cqur.io** (or open a GitHub Discussion / Issue) to request an enterprise evaluation license.
+
+
