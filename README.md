@@ -1,4 +1,4 @@
-# C-qUR Language (`cqur-lang` v0.9.0)
+# C-qUR Language (`cqur-lang` v0.9.1)
 
 **Deterministic, capability-bounded governance compiler and sub-50-microsecond MCP proxy firewall for AI agents.**
 
@@ -11,7 +11,7 @@
 Install the standalone wheel or source distribution:
 
 ```bash
-pip install cqur_lang-0.9.0-py3-none-any.whl
+pip install cqur_lang-0.9.1-py3-none-any.whl
 ```
 
 Inspect and protect your local AI clients (`AnythingLLM`, `Claude Desktop`, `Cursor`, `VS Code`) in one command:
@@ -72,3 +72,13 @@ See [SPEC.md](SPEC.md) for the formal EBNF grammar, H-01--H-05 invariant axioms,
 ## License
 
 MIT License -- Copyright (c) 2027 C-qUR.
+
+## C-qUR Enterprise (Commercial Control Plane)
+
+`cqur-lang` is free and open-source for single-node developer and local AI governance. For organizations deploying C-qUR across engineering fleets and regulated environments, **C-qUR Enterprise** provides a commercial centralized control plane:
+
+- **Signed Fleet Policy Bundles (`--bundle` / `--bundle-key`):** Distribute `HMAC-SHA256` signed, TTL-bounded policy bundles (`C-qUR-Enterprise-Bundle.v1`) so endpoints cannot tamper with or downgrade local guardrails.
+- **Time-Bounded Break-Glass Elevation:** Issue ticket-attributed, expiring emergency capability tokens (`INC-*`) without disabling baseline invariants.
+- **Central Fleet Compliance Console (`--telemetry-url` / `--endpoint-id`):** Aggregate real-time `ALLOWED` and `BLOCKED` cryptographic receipts into a persistent SQLite console with instant search, verdict filtering, and one-click CSV reports for SOC 2 / ISO / HIPAA audits.
+
+**Commercial Licensing & Enterprise Evaluation:** Contact **caleb@cqur.io** (or open a GitHub Discussion / Issue) to request an enterprise evaluation license.
