@@ -6,9 +6,10 @@ from c23_emitter import emit_c23
 from hopper_runner import HopperRuntimeError, run_governed_pipeline, verify_audit_log
 from lexer import LexerError, tokenize
 from mcp_bridge import emit_mcp_bridge
+from mcp_proxy import run_mcp_proxy
 from parser import ParseError, Parser
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 
 def explain_ir(ir: dict) -> str:
     out = [f"Spec:      {ir['spec_id']}", f"IR-SHA256: {ir['ir_sha256']}", f"Membranes: {len(ir['membranes'])}"]
@@ -29,6 +30,7 @@ def main() -> int:
     ap.add_argument("--emit-mcp", metavar="OUT_PY", help="Write governed MCP JSON-RPC 2.0 bridge")
     ap.add_argument("--emit-blood", metavar="OUT_BLOOD", help="Write Blood algebraic-effect source file")
     ap.add_argument("--run", metavar="INPUT_FILE", help="Execute governed pipeline on INPUT_FILE")
+    ap.add_argument("--guard-mcp", metavar="MCP_CMD", help="Run live stdio JSON-RPC 2.0 proxy firewall over MCP_CMD")
     ap.add_argument("--mcp-cmd", metavar="CMD", help="Stdio MCP server command for perform stages")
     ap.add_argument("--state", metavar="STATE_JSON", help="Persistent cross-process refractory state JSON")
     ap.add_argument("--audit", metavar="AUDIT_JSONL", help="Append hash-chained JSONL audit entries")
@@ -57,6 +59,12 @@ def main() -> int:
         print(explain_ir(ir))
     elif args.ir:
         print(json.dumps(ir, indent=2))
+    elif args.guard_mcp:
+        try:
+            gcmd = shlex.split(args.guard_mcp, posix=False)
+            return run_mcp_proxy(ir, gcmd, state_path=args.state, audit_path=args.audit)
+        except HopperRuntimeError as exc:
+            print(str(exc), file=sys.stderr); return 2
     elif args.run:
         try:
             mcmd = shlex.split(args.mcp_cmd, posix=False) if args.mcp_cmd else None

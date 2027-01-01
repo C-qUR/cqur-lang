@@ -1,0 +1,140 @@
+import json, os, subprocess, sys
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+from hopper_runner import _append_audit
+
+PATH_KEYS = {"path", "file", "filepath", "filename", "dir", "directory", "root", "target", "src", "dst"}
+
+def _extract_roots(m: Dict[str, Any]) -> List[str]:
+    out: List[str] = []
+    for k in ("root", "root_path", "roots", "root_paths"):
+        val = m.get(k)
+        if isinstance(val, str) and val:
+            out.append(os.path.realpath(val))
+        elif isinstance(val, list):
+            out.extend(os.path.realpath(x) for x in val if isinstance(x, str) and x)
+    return out
+
+def _build_policy_table(ir: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+    membranes = ir.get("membranes", [])
+    all_roots: List[str] = []
+    for m in membranes + ir.get("intakes", []):
+        all_roots.extend(_extract_roots(m))
+    allowed_tools: Dict[str, Dict[str, Any]] = {}
+    for eff in ir.get("effects", []):
+        band = int(eff["band"])
+        permitted = any(
+            (band not in m.get("denied_bands", [])) and (not m.get("allowed_bands") or band in m["allowed_bands"])
+            for m in membranes
+        ) if membranes else True
+        if any(band in m.get("denied_bands", []) for m in membranes):
+            permitted = False
+        if not permitted:
+            continue
+        for op in eff.get("ops", []):
+            allowed_tools[op["name"]] = {
+                "effect": eff["name"],
+                "band": band,
+                "refractory": int(eff["refractory"]),
+                "roots": all_roots,
+            }
+    return allowed_tools
+
+def _check_path_args(arguments: Dict[str, Any], roots: List[str]) -> Optional[str]:
+    if not roots:
+        return None
+    for k, v in arguments.items():
+        if isinstance(v, str) and (k.lower() in PATH_KEYS or ":\\" in v or v.startswith(("/", ".."))):
+            cand = os.path.realpath(v)
+            if not any(os.path.commonpath([cand, r]) == r for r in roots):
+                return f"[H-02 ROOT_ESCAPE] Argument '{k}={v}' escapes membrane roots {roots}"
+    return None
+
+def run_mcp_proxy(
+    ir: Dict[str, Any],
+    mcp_cmd: List[str],
+    state_path: Optional[str] = None,
+    audit_path: Optional[str] = None,
+    in_stream: Any = None,
+    out_stream: Any = None,
+) -> int:
+    ins = in_stream if in_stream is not None else sys.stdin
+    outs = out_stream if out_stream is not None else sys.stdout
+    policy = _build_policy_table(ir)
+    sp = Path(state_path) if state_path else None
+    counts: Dict[str, int] = (
+        json.loads(sp.read_text(encoding="utf-8")).get("counts", {})
+        if (sp and sp.exists() and json.loads(sp.read_text(encoding="utf-8")).get("ir_sha256") == ir["ir_sha256"])
+        else {}
+    )
+
+    child = subprocess.Popen(
+        mcp_cmd,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        bufsize=1,
+    )
+    assert child.stdin is not None and child.stdout is not None
+
+    def send_client(obj: Dict[str, Any]) -> None:
+        outs.write(json.dumps(obj, separators=(",", ":")) + "\n")
+        outs.flush()
+
+    try:
+        for raw_line in ins:
+            line = raw_line.strip()
+            if not line:
+                continue
+            msg = json.loads(line)
+            method = msg.get("method", "")
+            req_id = msg.get("id")
+
+            if method == "tools/call":
+                params = msg.get("params") or {}
+                tool_name = params.get("name", "")
+                arguments = params.get("arguments") or {}
+                rule = policy.get(tool_name)
+
+                if rule is None:
+                    _append_audit(audit_path, ir["ir_sha256"], "DENIED", tool_name, -1, arguments)
+                    if req_id is not None:
+                        send_client({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32603, "message": f"[C-qUR H-01/H-02 DENIED] Tool '{tool_name}' is not permitted by spec '{ir['spec_id']}'"}})
+                    continue
+
+                path_err = _check_path_args(arguments, rule["roots"])
+                if path_err:
+                    _append_audit(audit_path, ir["ir_sha256"], rule["effect"], f"BLOCKED:{tool_name}", rule["band"], arguments)
+                    if req_id is not None:
+                        send_client({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32603, "message": f"[C-qUR {path_err}]"}})
+                    continue
+
+                eff_name = rule["effect"]
+                counts[eff_name] = counts.get(eff_name, 0) + 1
+                if counts[eff_name] > rule["refractory"]:
+                    _append_audit(audit_path, ir["ir_sha256"], eff_name, f"REFRACTORY:{tool_name}", rule["band"], arguments)
+                    if req_id is not None:
+                        send_client({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32603, "message": f"[C-qUR H-03 REFRACTORY] Effect '{eff_name}' exceeded limit {rule['refractory']}"}})
+                    continue
+
+                if sp:
+                    sp.write_text(json.dumps({"ir_sha256": ir["ir_sha256"], "counts": counts}, sort_keys=True) + "\n", encoding="utf-8")
+                _append_audit(audit_path, ir["ir_sha256"], eff_name, tool_name, rule["band"], arguments)
+
+            child.stdin.write(json.dumps(msg, separators=(",", ":")) + "\n")
+            child.stdin.flush()
+
+            if req_id is not None:
+                resp_line = child.stdout.readline()
+                if not resp_line:
+                    break
+                resp = json.loads(resp_line)
+                if method == "tools/list" and isinstance(resp.get("result"), dict) and "tools" in resp["result"]:
+                    resp["result"]["tools"] = [t for t in resp["result"]["tools"] if t.get("name") in policy]
+                send_client(resp)
+    finally:
+        if child.stdin:
+            child.stdin.close()
+        child.wait(timeout=5)
+    return 0
