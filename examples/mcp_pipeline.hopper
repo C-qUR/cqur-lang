@@ -4,7 +4,7 @@ atom TaskPacket { data: Slice<u8, 1..8192>, band: Band<0>, }
 extern "mcp:fs-hopper" effect Indexer @band(1) @refractory(1) {
     op scan(tag: Str, depth: u32) -> u32;
 }
-intake pkt_in(arg0: Arg<0>) -> TaskPacket @uses(SafeZone)
+intake pkt_in(arg0: Arg<1>) -> TaskPacket @uses(SafeZone)
 verb normalize(p: linear TaskPacket) -> Sealed @band(0) @uses(SafeZone) {
     p |> observe(check_bounds) |> seal(bytes > 0)
 }
