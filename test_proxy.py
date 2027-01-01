@@ -1,5 +1,6 @@
 import json, subprocess, sys, tempfile, unittest
 from pathlib import Path
+OUTSIDE_PATH = r'C:\Windows\System32\drivers\etc\hosts' if sys.platform == 'win32' else '/etc/passwd'
 from hopper_runner import verify_audit_log
 
 MOCK_BLENDER_SERVER = """import json, sys
@@ -28,7 +29,7 @@ class TestMcpProxy(unittest.TestCase):
                 {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
                 {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "execute_blender_code", "arguments": {"code": "import os"}}},
                 {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "get_scene_info", "arguments": {"fields": "name"}}},
-                {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "search_assets", "arguments": {"query": "cube", "limit": 5, "path": r"C:\Windows\System32\cmd.exe"}}},
+                {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "search_assets", "arguments": {"query": "cube", "limit": 5, "path": OUTSIDE_PATH}}},
                 {"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "search_assets", "arguments": {"query": "cube", "limit": 5}}},
                 {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "get_scene_info", "arguments": {"fields": "name"}}},
             ]

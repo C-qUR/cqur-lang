@@ -3,6 +3,8 @@ from pathlib import Path
 from hopper_runner import verify_audit_log
 
 REPO_ROOT = Path(__file__).resolve().parent
+OUTSIDE_PATH = r'C:\Windows\System32\cmd.exe' if sys.platform == 'win32' else '/etc/passwd'
+OUTSIDE_URI = 'file:///C:/Windows/System32/cmd.exe' if sys.platform == 'win32' else 'file:///etc/passwd'
 ASSETS_ROOT = str(REPO_ROOT / 'assets').replace('\\', '\\\\')
 
 MOCK_SERVER = """import json, sys
@@ -83,8 +85,8 @@ class TestAdversarialRedTeam(unittest.TestCase):
 
     def test_03_nested_dict_list_and_file_uri_path_escape_blocked(self):
         reqs = [
-            {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "search_assets", "arguments": {"nested": {"items": [{"target": r"C:\Windows\System32\cmd.exe"}]}}}},
-            {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "search_assets", "arguments": {"uri": "file:///C:/Windows/System32/cmd.exe"}}},
+            {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "search_assets", "arguments": {"nested": {"items": [{"target": OUTSIDE_PATH}]}}}},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "search_assets", "arguments": {"uri": OUTSIDE_URI}}},
         ]
         _, resps = self._run_proxy(reqs)
         self.assertIn("error", resps[1], f"Nested path escape succeeded: {resps[1]}")

@@ -1,5 +1,6 @@
 import json, subprocess, sys, tempfile, unittest
 from pathlib import Path
+OUTSIDE_PATH = r'C:\Windows\System32\drivers\etc\hosts' if sys.platform == 'win32' else '/etc/passwd'
 from bandpass_checker import verify_and_lower
 from hopper_runner import HopperRuntimeError, run_governed_pipeline, verify_audit_log
 from lexer import tokenize
@@ -18,7 +19,7 @@ class TestGovernedRunner(unittest.TestCase):
             self.assertEqual(receipt["status"], "SEALED")
             self.assertEqual(receipt["bytes"], 12)
 
-            bad = subprocess.run([sys.executable, "cqurc.py", "examples/fs_guard.cqur", "--run", r"C:\Windows\System32\drivers\etc\hosts"], capture_output=True, text=True)
+            bad = subprocess.run([sys.executable, "cqurc.py", "examples/fs_guard.cqur", "--run", OUTSIDE_PATH], capture_output=True, text=True)
             self.assertNotEqual(bad.returncode, 0)
             self.assertIn("ROOT_ESCAPE", bad.stderr)
 
