@@ -111,5 +111,15 @@ class TestAdversarialRedTeam(unittest.TestCase):
         self.assertIn("PARSE_DENY", proc.stdout)
         self.assertNotIn("ok:", proc.stdout)
 
+    def test_07_signed_bundle_rejects_empty_key_and_duplicate_json_keys(self):
+        from mcp_proxy import load_signed_bundle
+        with tempfile.TemporaryDirectory(dir=r"C:\Users\cqhor\hopper-lang") as td:
+            bp = Path(td) / "dup.cqurbundle.json"
+            bp.write_text('{"header":{"bundle_version":"C-qUR-Enterprise-Bundle.v1"},"header":{},"ir":{},"signature":"00"}', encoding="utf-8")
+            with self.assertRaises(ValueError):
+                load_signed_bundle(str(bp), "")
+            with self.assertRaises(ValueError):
+                load_signed_bundle(str(bp), "secret-key")
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -1,15 +1,22 @@
 import hashlib as _hl, hmac as _hm, time as _tm, urllib.request as _ur
 
 def load_signed_bundle(bundle_path: str, secret_key: str) -> dict:
-    raw = json.loads(Path(bundle_path).read_text(encoding="utf-8"))
-    if not isinstance(raw, dict) or "header" not in raw or "ir" not in raw or "signature" not in raw:
+    if not secret_key:
+        raise ValueError("MISSING_BUNDLE_KEY: Non-empty HMAC key required")
+    raw = _strict_json_loads(Path(bundle_path).read_text(encoding="utf-8"))
+    if not isinstance(raw, dict) or not isinstance(raw.get("header"), dict) or not isinstance(raw.get("ir"), dict) or "signature" not in raw:
         raise ValueError("Malformed policy bundle structure")
+    if raw["header"].get("bundle_version") != "C-qUR-Enterprise-Bundle.v1":
+        raise ValueError("INVALID_BUNDLE_VERSION: Unsupported bundle schema")
     payload = {"header": raw["header"], "ir": raw["ir"]}
     canon = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     expected = _hm.new(secret_key.encode("utf-8"), canon, _hl.sha256).hexdigest()
     if not _hm.compare_digest(str(raw["signature"]), expected):
         raise ValueError("INVALID_SIGNATURE: Bundle signature verification failed")
-    if int(_tm.time()) > int(raw["header"]["expires_at"]):
+    now = int(_tm.time())
+    if int(raw["header"]["issued_at"]) > now + 30:
+        raise ValueError("NOT_YET_VALID: Policy bundle issued_at is in the future")
+    if now > int(raw["header"]["expires_at"]):
         raise ValueError("EXPIRED_BUNDLE: Policy bundle TTL has expired")
     if raw["header"]["ir_sha256"] != raw["ir"]["ir_sha256"]:
         raise ValueError("IR_HASH_MISMATCH: Bundle header does not match embedded C-qUR-IR")
