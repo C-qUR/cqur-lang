@@ -1,4 +1,4 @@
-# C-qUR Language (`cqurc` v0.7.3)
+# C-qUR Language (`cqurc` v0.7.4)
 
 C-qUR (`.cqur`) is a plug-and-play AI & MCP security governance compiler and live proxy firewall created by C-qUR (inspired by Grace Hopper's compiler-first philosophy).
 

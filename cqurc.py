@@ -2,6 +2,7 @@ import argparse, json, shlex, sys
 from pathlib import Path
 from auto_guard import DEFAULT_POLICY, default_client_configs, inspect_mcp_status, restore_mcp_config, wrap_mcp_config
 from bandpass_checker import InvariantError, verify_and_lower
+from bench_runner import run_benchmark
 from blood_emitter import emit_blood
 from c23_emitter import emit_c23
 from hopper_runner import HopperRuntimeError, run_governed_pipeline, verify_audit_log
@@ -10,7 +11,7 @@ from mcp_bridge import emit_mcp_bridge
 from mcp_proxy import run_mcp_proxy
 from parser import ParseError, Parser
 
-VERSION = "0.7.3"
+VERSION = "0.7.4"
 REPO_DIR = Path(__file__).resolve().parent
 SHARED_DIR = Path(sys.prefix) / "share" / "cqur-lang"
 
@@ -43,6 +44,7 @@ def main() -> int:
     ap.add_argument("--config", metavar="MCP_JSON", help="Target specific MCP config JSON for --auto-guard / --restore-mcp")
     ap.add_argument("--verify-audit", metavar="AUDIT_JSONL", help="Verify hash-chained JSONL audit log integrity")
     ap.add_argument("--check", action="store_true", help="Verify H-01..H-05 invariants only")
+    ap.add_argument("--bench", action="store_true", help="Run 3-tier speed benchmark (Compiler IR, MCP Firewall, Native C23)")
     ap.add_argument("--ir", action="store_true", help="Emit canonical Hopper-IR JSON")
     ap.add_argument("--explain", action="store_true", help="Print capability & provenance lineage")
     ap.add_argument("--emit-c", metavar="OUT_C", help="Write generated C23 source file")
@@ -80,6 +82,13 @@ def main() -> int:
             else:
                 res = wrap_mcp_config(cfg_path, REPO_DIR)
                 print(json.dumps(res, indent=2))
+        return 0
+
+    if args.bench:
+        b_preset = args.preset if (args.preset or args.source) else "blender"
+        b_src = _resolve_source(args.source, b_preset)
+        b_lbl = f"preset:{b_preset}" if not args.source else str(args.source)
+        print(run_benchmark(b_src, b_lbl))
         return 0
 
     if not args.source and not args.preset:
