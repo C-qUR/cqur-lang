@@ -1,0 +1,16 @@
+name: Verify Hopper Compiler
+on: [push, pull_request]
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Enforce 7-bit ASCII across repository
+        run: python -c "import pathlib; bad=[p for p in pathlib.Path('.').rglob('*') if p.is_file() and '.git' not in p.parts and any(b>127 for b in p.read_bytes())]; assert not bad, f'Non-ASCII: {bad}'"
+      - name: Verify SHA256SUMS manifest
+        run: sha256sum -c SHA256SUMS.txt
+      - name: Run compiler unit and E2E test suite
+        run: python -m unittest discover -v -p "test_*.py"
