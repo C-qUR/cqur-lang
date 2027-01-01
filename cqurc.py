@@ -13,7 +13,7 @@ from mcp_proxy import run_mcp_proxy
 from parser import ParseError, Parser
 from verify import run_self_test
 
-VERSION = "0.9.4"
+VERSION = "0.9.5"
 REPO_DIR = Path(__file__).resolve().parent
 SHARED_DIR = Path(sys.prefix) / "share" / "cqur-lang"
 
