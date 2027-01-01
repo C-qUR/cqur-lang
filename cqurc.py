@@ -12,7 +12,7 @@ from mcp_bridge import emit_mcp_bridge
 from mcp_proxy import run_mcp_proxy
 from parser import ParseError, Parser
 
-VERSION = "0.9.1"
+VERSION = "0.9.2"
 REPO_DIR = Path(__file__).resolve().parent
 SHARED_DIR = Path(sys.prefix) / "share" / "cqur-lang"
 

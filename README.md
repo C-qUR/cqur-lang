@@ -1,4 +1,6 @@
-# C-qUR Language (`cqur-lang` v0.9.1)
+[![PyPI](https://shields.io)](https://pypi.org) [![Verify](https://github.com)](https://github.com)
+
+# C-qUR Language (`cqur-lang` v0.9.2)
 
 **Deterministic, capability-bounded governance compiler and sub-50-microsecond MCP proxy firewall for AI agents.**
 
@@ -11,7 +13,7 @@
 Install the standalone wheel or source distribution:
 
 ```bash
-pip install cqur_lang-0.9.1-py3-none-any.whl
+pip install cqur_lang-0.9.2-py3-none-any.whl
 ```
 
 Inspect and protect your local AI clients (`AnythingLLM`, `Claude Desktop`, `Cursor`, `VS Code`) in one command:
