@@ -19,6 +19,7 @@ pip install cqur-lang
 Inspect and protect your local AI clients (`AnythingLLM`, `Claude Desktop`, `Cursor`, `VS Code`) in one command:
 
 ```bash
+cqurc --redteam   # Launch 6 live adversarial attacks against the firewall
 cqurc --demo          # Live 3-second attack-block & audit simulation
 cqurc --status        # Inspect detected MCP configs and protection coverage
 cqurc --auto-guard    # Back up configs (.bak) and wrap MCP servers with C-qUR policies
