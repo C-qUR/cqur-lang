@@ -38,5 +38,30 @@ class TestSterilizationAudit(unittest.TestCase):
         self.assertIn(h, emit_mcp_bridge(ir))
         self.assertIn(h, emit_blood(ir))
 
+def test_04_blocks_duplicates_recursion_and_enforces_runtime_seal(self):
+        dup = 'spec "D"\nmembrane M { allow band 0..1; }\nmembrane M { allow band 0..1; }\natom A { b: Slice<u8,1..8>, band: Band<0>, }\nverb v(a: linear A) -> Sealed @band(0) @uses(M) { a |> seal(bytes > 0) }'
+        with self.assertRaises(InvariantError) as c1:
+            verify_and_lower(Parser(tokenize(dup)).parse_program())
+        self.assertEqual(c1.exception.code, "H-02")
+
+        rec = 'spec "R"\nmembrane M { allow band 0..1; }\natom A { b: Slice<u8,1..8>, band: Band<0>, }\nverb v(a: linear A) -> Sealed @band(0) @uses(M) { a |> v |> seal(bytes > 0) }'
+        with self.assertRaises(InvariantError) as c2:
+            verify_and_lower(Parser(tokenize(rec)).parse_program())
+        self.assertEqual(c2.exception.code, "H-03")
+
+        cc = shutil.which("cl") or shutil.which("clang") or shutil.which("gcc")
+        if cc:
+            with tempfile.TemporaryDirectory(dir=".") as td:
+                tdp = Path(td)
+                src = Path("hello.hopper").read_text(encoding="utf-8").replace("seal(heat <= 95)", "seal(heat <= 5)")
+                ir = verify_and_lower(Parser(tokenize(src)).parse_program())
+                cf, ef, inf = tdp / "s.c", tdp / "s.exe", tdp / "ok.txt"
+                cf.write_text(emit_c23(ir), encoding="utf-8"); inf.write_bytes(b"OK")
+                if cc.lower().endswith("cl.exe"):
+                    subprocess.run([cc, "/nologo", "/std:c11", f"/Fo:{tdp}\\s.obj", f"/Fe:{ef}", str(cf), "bcrypt.lib"], check=True, stdout=subprocess.DEVNULL)
+                else:
+                    subprocess.run([cc, "-std=c2x", "-O2", str(cf), "-lbcrypt", "-o", str(ef)], check=True)
+                self.assertNotEqual(subprocess.run([str(ef), str(inf)], capture_output=True).returncode, 0)
+
 if __name__ == "__main__":
     unittest.main()
