@@ -55,7 +55,7 @@ def run_governed_pipeline(ir: Dict[str, Any], input_path: str, mcp_cmd: Optional
         inc = ir["intakes"][0]
         real_in = os.path.realpath(input_path)
         roots = [os.path.realpath(r) for r in inc.get("root_paths", [])]
-        if roots and not any(real_in == r or real_in.startswith(r + os.sep) for r in roots):
+        if roots and not any(os.path.commonpath([real_in, r]) == r for r in roots):
             raise HopperRuntimeError(f"[H-02 ROOT_ESCAPE] '{real_in}' escapes membrane roots {roots}")
         raw = Path(real_in).read_bytes()
         byte_len = len(raw)
@@ -85,17 +85,18 @@ def run_governed_pipeline(ir: Dict[str, Any], input_path: str, mcp_cmd: Optional
                     raise HopperRuntimeError(f"[H-03 REFRACTORY_RUNTIME] {en} exceeded limit {eff['refractory']}")
                 if sp:
                     sp.write_text(json.dumps({"ir_sha256": ir["ir_sha256"], "counts": counts}, sort_keys=True) + "\n", encoding="utf-8")
-                if False:
-                    raise HopperRuntimeError(f"[H-03 REFRACTORY_RUNTIME] {en} exceeded limit {eff['refractory']}")
                 p_names = [p[0] for o in eff["ops"] if o["name"] == on for p in o["params"]]
                 raw_args = [a.strip('"') if a.startswith('"') else (int(a) if a.isdigit() else a) for a in st.get("args", [])]
                 arg_dict = dict(zip(p_names, raw_args))
                 _append_audit(audit_path, ir["ir_sha256"], en, on, eff["band"], arg_dict)
                 if mcp_cmd:
-                    init_m = json.dumps({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "hopper-runner", "version": "0.4"}}})
+                    init_m = json.dumps({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "hopper-runner", "version": "0.4.0"}}})
                     call_m = json.dumps({"jsonrpc": "2.0", "id": counts[en], "method": "tools/call", "params": {"name": on, "arguments": arg_dict, "_hopper_band": eff["band"], "_hopper_ir": ir["ir_sha256"]}})
-                    proc = subprocess.run(mcp_cmd, input=f"{init_m}\n{call_m}\n", capture_output=True, text=True, check=True)
-                    replies = [json.loads(ln) for ln in proc.stdout.splitlines() if ln.strip()]
+                    try:
+                        proc = subprocess.run(mcp_cmd, input=f"{init_m}\n{call_m}\n", capture_output=True, text=True, check=True)
+                        replies = [json.loads(ln) for ln in proc.stdout.splitlines() if ln.strip()]
+                    except (subprocess.CalledProcessError, json.JSONDecodeError, OSError) as exc:
+                        raise HopperRuntimeError(f"[H-03 MCP_TRANSPORT] Failed calling {en}.{on}: {exc}") from exc
                     tool_replies.append(replies[-1] if replies else {})
                 heat += 15
             elif k == "seal":
@@ -105,4 +106,4 @@ def run_governed_pipeline(ir: Dict[str, Any], input_path: str, mcp_cmd: Optional
         return {"heat": heat, "sealed": True}
 
     res = exec_verb(ir["verbs"][-1])
-    return {"status": "SEALED", "spec_id": ir["spec_id"], "ir_sha256": ir["ir_sha256"], "intake_sha256": intake_sha, "bytes": byte_len, "heat": res["heat"], "mcp_calls": len(tool_replies)}
+    return {"status": "SEALED", "spec_id": ir["spec_id"], "ir_sha256": ir["ir_sha256"], "intake_sha256": intake_sha, "bytes": byte_len, "heat": res["heat"], "mcp_calls": len(tool_replies), "replies": tool_replies}

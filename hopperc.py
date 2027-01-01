@@ -1,30 +1,27 @@
-import shlex
-import argparse
-import json
-import sys
+import argparse, json, shlex, sys
 from pathlib import Path
 from bandpass_checker import InvariantError, verify_and_lower
-from c23_emitter import emit_c23
 from blood_emitter import emit_blood
-from hopper_runner import HopperRuntimeError, run_governed_pipeline
-from mcp_bridge import emit_mcp_bridge
+from c23_emitter import emit_c23
+from hopper_runner import HopperRuntimeError, run_governed_pipeline, verify_audit_log
 from lexer import LexerError, tokenize
+from mcp_bridge import emit_mcp_bridge
 from parser import ParseError, Parser
 
+VERSION = "0.4.0"
+
 def explain_ir(ir: dict) -> str:
-    out = [
-        f"Spec:      {ir['spec_id']}",
-        f"IR-SHA256: {ir['ir_sha256']}",
-        f"Membranes: {len(ir['membranes'])}",
-    ]
+    out = [f"Spec:      {ir['spec_id']}", f"IR-SHA256: {ir['ir_sha256']}", f"Membranes: {len(ir['membranes'])}"]
     for v in ir["verbs"]:
         stages = " |> ".join(f"{s['kind']}:{s['verb_name']}" for s in v["stages"])
         out.append(f"Verb {v['name']} [@band({v['band']})] uses={v['uses']} :: {stages}")
     return "\n".join(out)
 
 def main() -> int:
-    ap = argparse.ArgumentParser(prog="hopperc", description="Hopper Language Compiler v0.1")
-    ap.add_argument("source", help="Path to .hopper source file")
+    ap = argparse.ArgumentParser(prog="hopperc", description=f"Hopper Language Compiler v{VERSION}")
+    ap.add_argument("source", nargs="?", help="Path to .hopper source file")
+    ap.add_argument("--version", action="version", version=f"hopperc {VERSION}")
+    ap.add_argument("--verify-audit", metavar="AUDIT_JSONL", help="Verify hash-chained JSONL audit log integrity")
     ap.add_argument("--check", action="store_true", help="Verify H-01..H-05 invariants only")
     ap.add_argument("--ir", action="store_true", help="Emit canonical Hopper-IR JSON")
     ap.add_argument("--explain", action="store_true", help="Print capability & provenance lineage")
@@ -36,6 +33,17 @@ def main() -> int:
     ap.add_argument("--state", metavar="STATE_JSON", help="Persistent cross-process refractory state JSON")
     ap.add_argument("--audit", metavar="AUDIT_JSONL", help="Append hash-chained JSONL audit entries")
     args = ap.parse_args()
+
+    if args.verify_audit:
+        try:
+            n = verify_audit_log(args.verify_audit)
+            print(f"AUDIT_OK: {args.verify_audit} (entries={n})")
+            return 0
+        except HopperRuntimeError as exc:
+            print(str(exc), file=sys.stderr); return 2
+
+    if not args.source:
+        ap.error("the following arguments are required: source")
 
     src_text = Path(args.source).read_text(encoding="utf-8")
     try:

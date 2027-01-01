@@ -42,6 +42,8 @@ def test_03_cli_mcp_cmd_and_persistent_state(self):
             ok = subprocess.run(cmd, capture_output=True, text=True, check=True)
             self.assertEqual(json.loads(ok.stdout)["mcp_calls"], 1)
             self.assertEqual(verify_audit_log(str(aud)), 1)
+            va = subprocess.run([sys.executable, "hopperc.py", "--verify-audit", str(aud)], capture_output=True, text=True, check=True)
+            self.assertIn("AUDIT_OK", va.stdout)
             blocked = subprocess.run(cmd, capture_output=True, text=True)
             self.assertNotEqual(blocked.returncode, 0)
             self.assertIn("REFRACTORY_RUNTIME", blocked.stderr)
