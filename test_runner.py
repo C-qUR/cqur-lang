@@ -31,7 +31,7 @@ class TestGovernedRunner(unittest.TestCase):
             out = run_governed_pipeline(ir, str(pkt), mcp_cmd=[sys.executable, str(srv)], audit_path=str(audit))
             self.assertEqual(out["status"], "SEALED")
             self.assertEqual(out["mcp_calls"], 1)
-            self.assertEqual(verify_audit_log(str(audit)), 1)
+            self.assertEqual(verify_audit_log(str(audit)), 2)
 
 def test_03_cli_mcp_cmd_and_persistent_state(self):
         with tempfile.TemporaryDirectory(dir=".") as td:

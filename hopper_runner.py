@@ -106,4 +106,5 @@ def run_governed_pipeline(ir: Dict[str, Any], input_path: str, mcp_cmd: Optional
         return {"heat": heat, "sealed": True}
 
     res = exec_verb(ir["verbs"][-1])
+    _append_audit(audit_path, ir["ir_sha256"], "SEAL", ir["spec_id"], 0, {"bytes": len(raw), "heat": res["heat"]})
     return {"status": "SEALED", "spec_id": ir["spec_id"], "ir_sha256": ir["ir_sha256"], "intake_sha256": intake_sha, "bytes": byte_len, "heat": res["heat"], "mcp_calls": len(tool_replies), "replies": tool_replies}
