@@ -33,5 +33,18 @@ class TestGovernedRunner(unittest.TestCase):
             self.assertEqual(out["mcp_calls"], 1)
             self.assertEqual(verify_audit_log(str(audit)), 1)
 
+def test_03_cli_mcp_cmd_and_persistent_state(self):
+        with tempfile.TemporaryDirectory(dir=".") as td:
+            tdp = Path(td)
+            srv, pkt, st, aud = tdp / "srv.py", tdp / "pkt.bin", tdp / "state.json", tdp / "audit.jsonl"
+            srv.write_text(MOCK_MCP, encoding="utf-8"); pkt.write_bytes(b"cli mcp packet")
+            cmd = [sys.executable, "hopperc.py", "examples/mcp_pipeline.hopper", "--run", str(pkt), "--mcp-cmd", f"{sys.executable} {srv}", "--state", str(st), "--audit", str(aud)]
+            ok = subprocess.run(cmd, capture_output=True, text=True, check=True)
+            self.assertEqual(json.loads(ok.stdout)["mcp_calls"], 1)
+            self.assertEqual(verify_audit_log(str(aud)), 1)
+            blocked = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertNotEqual(blocked.returncode, 0)
+            self.assertIn("REFRACTORY_RUNTIME", blocked.stderr)
+
 if __name__ == "__main__":
     unittest.main()

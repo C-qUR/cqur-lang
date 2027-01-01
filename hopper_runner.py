@@ -47,7 +47,7 @@ def _append_audit(audit_path: Optional[str], ir_sha: str, effect_name: str, tool
     with ap.open("a", encoding="utf-8", newline="\n") as fh:
         fh.write(json.dumps(rec, sort_keys=True, separators=(",", ":")) + "\n")
 
-def run_governed_pipeline(ir: Dict[str, Any], input_path: str, mcp_cmd: Optional[List[str]] = None, audit_path: Optional[str] = None) -> Dict[str, Any]:
+def run_governed_pipeline(ir: Dict[str, Any], input_path: str, mcp_cmd: Optional[List[str]] = None, state_path: Optional[str] = None, audit_path: Optional[str] = None) -> Dict[str, Any]:
     if not ir["verbs"]:
         raise HopperRuntimeError("No verbs declared in Hopper-IR")
     intake_sha, byte_len = "", 0
@@ -65,7 +65,8 @@ def run_governed_pipeline(ir: Dict[str, Any], input_path: str, mcp_cmd: Optional
 
     verbs = {v["name"]: v for v in ir["verbs"]}
     effs = {e["name"]: e for e in ir["effects"]}
-    counts: Dict[str, int] = {}
+    sp = Path(state_path) if state_path else None
+    counts: Dict[str, int] = json.loads(sp.read_text(encoding="utf-8")).get("counts", {}) if (sp and sp.exists() and json.loads(sp.read_text(encoding="utf-8")).get("ir_sha256") == ir["ir_sha256"]) else {}
     tool_replies: List[Dict[str, Any]] = []
 
     def exec_verb(v: Dict[str, Any]) -> Dict[str, Any]:
@@ -81,6 +82,10 @@ def run_governed_pipeline(ir: Dict[str, Any], input_path: str, mcp_cmd: Optional
                 eff = effs[en]
                 counts[en] = counts.get(en, 0) + 1
                 if counts[en] > eff["refractory"]:
+                    raise HopperRuntimeError(f"[H-03 REFRACTORY_RUNTIME] {en} exceeded limit {eff['refractory']}")
+                if sp:
+                    sp.write_text(json.dumps({"ir_sha256": ir["ir_sha256"], "counts": counts}, sort_keys=True) + "\n", encoding="utf-8")
+                if False:
                     raise HopperRuntimeError(f"[H-03 REFRACTORY_RUNTIME] {en} exceeded limit {eff['refractory']}")
                 p_names = [p[0] for o in eff["ops"] if o["name"] == on for p in o["params"]]
                 raw_args = [a.strip('"') if a.startswith('"') else (int(a) if a.isdigit() else a) for a in st.get("args", [])]

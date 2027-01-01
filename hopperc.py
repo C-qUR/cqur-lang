@@ -1,3 +1,4 @@
+import shlex
 import argparse
 import json
 import sys
@@ -31,6 +32,8 @@ def main() -> int:
     ap.add_argument("--emit-mcp", metavar="OUT_PY", help="Write governed MCP JSON-RPC 2.0 bridge")
     ap.add_argument("--emit-blood", metavar="OUT_BLOOD", help="Write Blood algebraic-effect source file")
     ap.add_argument("--run", metavar="INPUT_FILE", help="Execute governed pipeline on INPUT_FILE")
+    ap.add_argument("--mcp-cmd", metavar="CMD", help="Stdio MCP server command for perform stages")
+    ap.add_argument("--state", metavar="STATE_JSON", help="Persistent cross-process refractory state JSON")
     ap.add_argument("--audit", metavar="AUDIT_JSONL", help="Append hash-chained JSONL audit entries")
     args = ap.parse_args()
 
@@ -48,7 +51,8 @@ def main() -> int:
         print(json.dumps(ir, indent=2))
     elif args.run:
         try:
-            print(json.dumps(run_governed_pipeline(ir, args.run, audit_path=args.audit), indent=2))
+            mcmd = shlex.split(args.mcp_cmd, posix=False) if args.mcp_cmd else None
+            print(json.dumps(run_governed_pipeline(ir, args.run, mcp_cmd=mcmd, state_path=args.state, audit_path=args.audit), indent=2))
         except HopperRuntimeError as exc:
             print(str(exc), file=sys.stderr); return 2
     elif args.emit_blood:
