@@ -62,21 +62,20 @@ if (-not $SkipPyPI) {
     python -m twine upload dist/cqur_lang-$NewVersion*
     if ($LASTEXITCODE -ne 0) { throw "PyPI upload failed." }
 
-    Write-Host "=== [7/7] POLL PYPI CDN & ISOLATED VENV SMOKE TEST ===" -ForegroundColor Cyan
-    $pypiUri = "https://" + "pypi.org/pypi/cqur-lang/json"
-    $ready = $false
-    for ($i = 1; $i -le 12; $i++) {
-        Start-Sleep -Seconds 5
-        try {
-            $info = Invoke-RestMethod -Uri $pypiUri
-            if ($info.info.version -eq $NewVersion) { $ready = $true; break }
-        } catch {}
-        Write-Host "Waiting for PyPI CDN propagation ($i/12)..."
-    }
-    if (-not $ready) { throw "Timed out waiting for PyPI CDN to show $NewVersion." }
-
+    Write-Host "=== [7/7] POLL PYPI SIMPLE CDN & ISOLATED VENV SMOKE TEST ===" -ForegroundColor Cyan
     $tmp = Join-Path $env:TEMP "cqur_smoke_$NewVersion"
     if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
+    python -m venv $tmp
+    $installed = $false
+    for ($i = 1; $i -le 12; $i++) {
+        & "$tmp\Scripts\pip.exe" install --quiet --no-cache-dir "cqur-lang==$NewVersion" 2>$null
+        if ($LASTEXITCODE -eq 0) { $installed = $true; break }
+        Write-Host "Waiting for PyPI Simple CDN propagation ($i/12)..."
+        Start-Sleep -Seconds 5
+    }
+    if (-not $installed) { Remove-Item $tmp -Recurse -Force; throw "Timed out waiting for PyPI Simple CDN." }
+    $smoke = (& "$tmp\Scripts\cqurc.exe" verify 2>&1 | Out-String) + "`r`n" + (& "$tmp\Scripts\cqurc.exe" --redteam 2>&1 | Out-String)
+    Remove-Item $tmp -Recurse -Force }
     python -m venv $tmp
     & "$tmp\Scripts\pip.exe" install --quiet --no-cache-dir "cqur-lang==$NewVersion"
     $smoke = & "$tmp\Scripts\cqurc.exe" verify 2>&1 | Out-String
