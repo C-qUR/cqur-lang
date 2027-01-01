@@ -1,10 +1,11 @@
-# Hopper Language (`hopperc` v0.4)
+# Hopper Language (`hopperc` v0.4.0)
 
-Hopper (`.hopper`) is a capability-bounded, linear-ownership governance language and multi-target compiler that compiles declarative agent pipelines into:
+Hopper (`.hopper`) is a capability-bounded, linear-ownership governance language, multi-target compiler, and runtime runner that compiles declarative agent pipelines into:
 
 1. **Native C23 (`--emit-c`)** with `_Static_assert` structural invariants, `_fullpath` `Membrane` `root` containment, and hardware `BCrypt` `SHA-256` `intake` boundary gates.
-2. **Governed MCP JSON-RPC 2.0 Bridges (`--emit-mcp`)** with runtime `@band` metadata, `IR-SHA256` provenance stamps, and `@refractory` call-budget enforcement.
+2. **Governed MCP JSON-RPC 2.0 Bridges (`--emit-mcp`)** with runtime `@band` metadata, `IR-SHA256` provenance stamps, cross-process `@refractory` ceilings, and hash-chained JSONL audit logs.
 3. **Blood Algebraic-Effect Modules (`--emit-blood`)** with `linear struct` atoms, typed effect rows (`/ {Effect}`), `perform` operations, and `assert(...)` seal boundaries.
+4. **Direct Governed Execution (`--run` + `--audit`)** enforcing `Membrane` `root` containment, `SHA-256` intake verification, compound `seal(...)` evaluation, and tamper-evident JSONL receipts.
 
 ## Quickstart
 
@@ -15,8 +16,15 @@ python hopperc.py hello.hopper --ir
 python hopperc.py hello.hopper --emit-c out.c
 python hopperc.py hello.hopper --emit-mcp bridge.py
 python hopperc.py hello.hopper --emit-blood out.blood
+python hopperc.py examples/fs_guard.hopper --run hello.hopper --audit audit.jsonl
 python -m unittest discover -p "test_*.py"
 ```
+
+## Standard Governance Pack (`examples/`)
+
+- `examples/fs_guard.hopper`: Band-0 sandboxed file reader enforcing `root` containment and `seal(bytes > 0 && heat <= 60)`.
+- `examples/git_audit.hopper`: Refractory-bounded (`@refractory(2)`) MCP git inspection pipeline.
+- `examples/mcp_pipeline.hopper`: Multi-verb composed pipeline combining Band-0 normalization with Band-1 MCP indexing.
 
 ## Static Governance Invariants (`H-01` .. `H-05`)
 
@@ -28,4 +36,4 @@ python -m unittest discover -p "test_*.py"
 
 ## Repository Hygiene & Verification
 
-All tracked files are strictly 7-bit ASCII (`<= 0x7F`), normalized to Unix `LF` (`\n`), and cryptographically pinned in `SHA256SUMS.txt` (verified automatically by `test_sterilize.py` and `.github/workflows/verify.yml`).
+All 32 tracked files are strictly 7-bit ASCII (`<= 0x7F`), normalized to Unix `LF` (`\n`), and cryptographically pinned in `SHA256SUMS.txt` (verified automatically by `test_sterilize.py` and `.github/workflows/verify.yml`).
