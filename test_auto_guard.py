@@ -31,5 +31,16 @@ class TestAutoGuard(unittest.TestCase):
         r = subprocess.run([sys.executable, "cqurc.py", "--preset", "blender", "--check"], capture_output=True, text=True, check=True)
         self.assertIn("CHECK_OK: preset:blender", r.stdout)
 
+
+    def test_03_status_reports_protection_coverage(self):
+        with tempfile.TemporaryDirectory(dir=".") as td:
+            cfg = Path(td) / "mcp.json"
+            cfg.write_text(json.dumps({"mcpServers": {"git": {"command": "uvx", "args": ["mcp-server-git"]}}}), encoding="utf-8")
+            s1 = json.loads(subprocess.run([sys.executable, "cqurc.py", "--status", "--config", str(cfg)], capture_output=True, text=True, check=True).stdout)
+            self.assertEqual(s1["clients"][0]["unprotected"], ["git"])
+            subprocess.run([sys.executable, "cqurc.py", "--auto-guard", "--config", str(cfg)], capture_output=True, text=True, check=True)
+            s2 = json.loads(subprocess.run([sys.executable, "cqurc.py", "--status", "--config", str(cfg)], capture_output=True, text=True, check=True).stdout)
+            self.assertEqual(s2["clients"][0]["protected"], ["git"])
+
 if __name__ == "__main__":
     unittest.main()

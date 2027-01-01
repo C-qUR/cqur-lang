@@ -79,3 +79,21 @@ def restore_mcp_config(config_path: Path) -> bool:
         return False
     shutil.copy2(backup, config_path)
     return True
+
+def inspect_mcp_status(configs: Optional[List[Path]] = None) -> Dict[str, Any]:
+    targets = configs if configs is not None else default_client_configs()
+    report: List[Dict[str, Any]] = []
+    for cfg_path in targets:
+        if not cfg_path.exists():
+            continue
+        raw = json.loads(cfg_path.read_text(encoding="utf-8"))
+        servers = raw.get("mcpServers") if isinstance(raw.get("mcpServers"), dict) else {}
+        protected, unprotected = [], []
+        for name, cfg in servers.items():
+            cmd_str = str(cfg.get("command", "")) if isinstance(cfg, dict) else ""
+            if "cqurc" in cmd_str.lower() or "hopperc" in cmd_str.lower():
+                protected.append(name)
+            else:
+                unprotected.append(name)
+        report.append({"config": str(cfg_path), "protected": protected, "unprotected": unprotected})
+    return {"configs_found": len(report), "clients": report}

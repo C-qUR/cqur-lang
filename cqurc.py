@@ -1,6 +1,6 @@
 import argparse, json, shlex, sys
 from pathlib import Path
-from auto_guard import DEFAULT_POLICY, default_client_configs, restore_mcp_config, wrap_mcp_config
+from auto_guard import DEFAULT_POLICY, default_client_configs, inspect_mcp_status, restore_mcp_config, wrap_mcp_config
 from bandpass_checker import InvariantError, verify_and_lower
 from blood_emitter import emit_blood
 from c23_emitter import emit_c23
@@ -10,7 +10,7 @@ from mcp_bridge import emit_mcp_bridge
 from mcp_proxy import run_mcp_proxy
 from parser import ParseError, Parser
 
-VERSION = "0.7.0"
+VERSION = "0.7.2"
 REPO_DIR = Path(__file__).resolve().parent
 SHARED_DIR = Path(sys.prefix) / "share" / "cqur-lang"
 
@@ -37,6 +37,7 @@ def main() -> int:
     ap.add_argument("source", nargs="?", help="Path to .cqur source file")
     ap.add_argument("--version", action="version", version=f"cqurc {VERSION}")
     ap.add_argument("--preset", metavar="NAME", help="Use built-in policy preset (blender, fs, git, mcp, safe-default)")
+    ap.add_argument("--status", action="store_true", help="Inspect detected MCP client configs and protection coverage")
     ap.add_argument("--auto-guard", action="store_true", help="Auto-discover and wrap MCP client configs with C-qUR policies")
     ap.add_argument("--restore-mcp", action="store_true", help="Restore original MCP client configs from .bak backups")
     ap.add_argument("--config", metavar="MCP_JSON", help="Target specific MCP config JSON for --auto-guard / --restore-mcp")
@@ -61,6 +62,11 @@ def main() -> int:
             return 0
         except HopperRuntimeError as exc:
             print(str(exc), file=sys.stderr); return 2
+
+    if args.status:
+        cfgs = [Path(args.config)] if args.config else None
+        print(json.dumps(inspect_mcp_status(cfgs), indent=2))
+        return 0
 
     if args.auto_guard or args.restore_mcp:
         targets = [Path(args.config)] if args.config else default_client_configs()
