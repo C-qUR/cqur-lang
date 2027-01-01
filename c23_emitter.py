@@ -34,14 +34,18 @@ def emit_c23(ir: Dict[str, Any]) -> str:
         for op in eff["ops"]:
             lines.append(f"static inline uint32_t hopper_eff_{eff['name']}_{op['name']}(void) {{ return 1u; }}")
         lines.append("")
+    known_verbs = {vb["name"]: vb for vb in ir["verbs"]}
     for v in ir["verbs"]:
         rc = _c_type(v["ret_type"])
         pc = ", ".join(f"{_c_type(p['type'])} {p['name']}" for p in v["params"]) or "void"
+        src_var = v["params"][0]["name"] if v["params"] else ""
         lines.extend([f"{rc} hopper_verb_{v['name']}({pc}) {{", f"    hopper_sealed_t state = {{ 0u, {v['band']}u, 10u, false, \"\", \"{ir['ir_sha256']}\" }};"])
         for st in v["stages"]:
             k = st["kind"]
             if k == "source":
                 lines.extend([f"    state.value = (uint32_t){st['verb_name']}.len;", f"    memcpy(state.intake_sha256, {st['verb_name']}.sha256, 65u);"])
+            elif k == "transform" and st["verb_name"] in known_verbs and src_var:
+                lines.append(f"    {{ hopper_sealed_t sub = hopper_verb_{st['verb_name']}({src_var}); state.heat += sub.heat; }}")
             elif k == "observe":
                 lines.append("    if (state.value == 0u) { state.heat += 50u; }")
             elif k == "perform":
@@ -51,7 +55,7 @@ def emit_c23(ir: Dict[str, Any]) -> str:
                 lines.append(f"    if ({compile_seal_predicate(st['arg'])}) {{ state.sealed = true; }}")
         lines.extend(["    return state;", "}", ""])
     if ir["verbs"] and ir["atoms"]:
-        v0, a0, intakes = ir["verbs"][0], ir["atoms"][0]["name"], ir.get("intakes", [])
+        v0, a0, intakes = ir["verbs"][-1], ir["atoms"][0]["name"], ir.get("intakes", [])
         if intakes:
             inc0 = intakes[0]
             lines.extend([
