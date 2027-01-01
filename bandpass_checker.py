@@ -32,12 +32,15 @@ def verify_and_lower(prog: HopperProgram) -> Dict[str, Any]:
         atom_obj = atoms[inc.target_atom]
         min_b, max_b, atom_band = 1, 65536, 0
         for f in atom_obj.fields:
-            if f.type_expr.startswith("Slice<") and ".." in f.type_expr:
-                rng = f.type_expr.split(",", 1)[1].rstrip(">")
-                lo, hi = rng.split("..", 1)
-                min_b, max_b = int(lo), int(hi)
-            elif f.type_expr.startswith("Band<"):
-                atom_band = int(f.type_expr.split("<", 1)[1].rstrip(">"))
+            try:
+                if f.type_expr.startswith("Slice<") and ".." in f.type_expr:
+                    rng = f.type_expr.split(",", 1)[1].rstrip(">")
+                    lo, hi = rng.split("..", 1)
+                    min_b, max_b = int(lo), int(hi)
+                elif f.type_expr.startswith("Band<"):
+                    atom_band = int(f.type_expr.split("<", 1)[1].rstrip(">"))
+            except ValueError:
+                raise InvariantError("H-02", "INVALID_TYPE_BOUNDS", f.span, f"Malformed numeric type bounds in '{f.type_expr}'", "Use integer bounds like Slice<u8, 1..4096> and Band<0>.")
         inc_mems = [membranes[u] for u in inc.uses if u in membranes]
         if not any(_membrane_permits(m, atom_band) for m in inc_mems):
             raise InvariantError("H-02", "INTAKE_MEMBRANE_DENIED", inc.span, f"No membrane in intake '{inc.name}' allows band {atom_band}", "Attach a membrane with 'allow band 0..1;' to @uses(...).")
