@@ -51,5 +51,12 @@ class TestGovernanceExamples(unittest.TestCase):
             rep = format_audit_report(str(aud))
             self.assertIn("AUDIT_OK", rep)
 
+    def test_ir_json_output(self):
+        import json, subprocess, sys
+        out = subprocess.run([sys.executable, "cqurc.py", "--preset", "blender", "--ir"], capture_output=True, text=True, check=True).stdout
+        ir = json.loads(out)
+        self.assertIn("ir_sha256", ir)
+        self.assertEqual(ir["spec_id"], "Examples.BlenderGuard.v1")
+
 if __name__ == "__main__":
     unittest.main()
