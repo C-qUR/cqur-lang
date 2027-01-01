@@ -32,7 +32,20 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 from hopper_runner import _append_audit
 
-PATH_KEYS = {"path", "file", "filepath", "filename", "dir", "directory", "root", "target", "src", "dst"}
+import unicodedata as _ud
+from urllib.parse import unquote as _unquote, urlparse as _urlparse
+
+PATH_KEYS = {"path", "file", "filepath", "filename", "dir", "directory", "root", "target", "src", "dst", "uri", "url", "destination", "source", "folder"}
+
+def _strict_json_loads(raw: str) -> Any:
+    def _no_dups(pairs):
+        obj = {}
+        for k, v in pairs:
+            if k in obj:
+                raise ValueError(f"Duplicate JSON key rejected: {k}")
+            obj[k] = v
+        return obj
+    return json.loads(raw, object_pairs_hook=_no_dups)
 
 def _extract_roots(m: Dict[str, Any]) -> List[str]:
     out: List[str] = []
@@ -69,12 +82,45 @@ def _build_policy_table(ir: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
             }
     return allowed_tools
 
-def _check_path_args(arguments: Dict[str, Any], roots: List[str]) -> Optional[str]:
-    if not roots:
-        return None
-    for k, v in arguments.items():
-        if isinstance(v, str) and (k.lower() in PATH_KEYS or ":\\" in v or v.startswith(("/", ".."))):
-            cand = os.path.realpath(v)
+def _normalize_candidate_path(val: str) -> str:
+    s = val.strip()
+    if s.lower().startswith("file://"):
+        parsed = _urlparse(s)
+        p = _unquote(parsed.path or "")
+        if len(p) >= 3 and p[0] == "/" and p[2] == ":":
+            p = p[1:]
+        s = p
+    return os.path.realpath(s)
+
+def _looks_like_path(key: str, val: str) -> bool:
+    kl = key.lower()
+    if kl in PATH_KEYS:
+        return True
+    if val.lower().startswith("file://"):
+        return True
+    if ":\\" in val or ":/" in val or val.startswith(("/", "\\", ".", "~")) or ".." in val:
+        return True
+    return False
+
+def _walk_args(obj: Any, key_hint: str = "arg"):
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            yield from _walk_args(v, str(k))
+    elif isinstance(obj, list):
+        for idx, item in enumerate(obj):
+            yield from _walk_args(item, f"{key_hint}[{idx}]")
+    elif isinstance(obj, str):
+        yield key_hint, obj
+
+def _check_path_args(arguments: Any, roots: List[str]) -> Optional[str]:
+    for k, v in _walk_args(arguments):
+        if "\x00" in v:
+            return f"[H-02 NULL_BYTE_INJECTION] Null byte rejected in '{k}'"
+        if roots and _looks_like_path(k, v):
+            try:
+                cand = _normalize_candidate_path(v)
+            except Exception:
+                return f"[H-02 MALFORMED_PATH] Unresolvable path in '{k}'"
             if not any(os.path.commonpath([cand, r]) == r for r in roots):
                 return f"[H-02 ROOT_ESCAPE] Argument '{k}={v}' escapes membrane roots {roots}"
     return None
@@ -118,13 +164,24 @@ def run_mcp_proxy(
             line = raw_line.strip()
             if not line:
                 continue
-            msg = json.loads(line)
+            try:
+                msg = _strict_json_loads(line)
+            except Exception as je:
+                send_client({'jsonrpc': '2.0', 'id': None, 'error': {'code': -32700, 'message': f'[C-qUR PARSE_DENY] {je}'}})
+                continue
+            if not isinstance(msg, dict):
+                send_client({'jsonrpc': '2.0', 'id': None, 'error': {'code': -32600, 'message': '[C-qUR BATCH_DENY] JSON-RPC batch arrays are forbidden by security policy'}})
+                continue
             method = msg.get("method", "")
             req_id = msg.get("id")
 
             if method == "tools/call":
                 params = msg.get("params") or {}
-                tool_name = params.get("name", "")
+                raw_tool = params.get("name", "")
+                if not isinstance(raw_tool, str) or "\x00" in raw_tool or _ud.normalize("NFKC", raw_tool) != raw_tool:
+                    send_client({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": "[C-qUR H-01 CANONICAL_DENY] Non-canonical or Unicode homoglyph tool name rejected"}})
+                    continue
+                tool_name = raw_tool
                 arguments = params.get("arguments") or {}
                 rule = policy.get(tool_name)
 
