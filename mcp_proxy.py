@@ -86,6 +86,8 @@ def run_mcp_proxy(
     audit_path: Optional[str] = None,
     in_stream: Any = None,
     out_stream: Any = None,
+    telemetry_url: Optional[str] = None,
+    endpoint_id: str = "local-endpoint",
 ) -> int:
     ins = in_stream if in_stream is not None else sys.stdin
     outs = out_stream if out_stream is not None else sys.stdout
@@ -128,6 +130,7 @@ def run_mcp_proxy(
 
                 if rule is None:
                     _append_audit(audit_path, ir["ir_sha256"], "DENIED", tool_name, -1, arguments)
+                    _push_telemetry(telemetry_url, endpoint_id, {"status": "BLOCKED", "tool": tool_name, "reason": "H-01/H-02 DENIED", "hash": ir["ir_sha256"]})
                     if req_id is not None:
                         send_client({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32603, "message": f"[C-qUR H-01/H-02 DENIED] Tool '{tool_name}' is not permitted by spec '{ir['spec_id']}'"}})
                     continue
@@ -135,6 +138,7 @@ def run_mcp_proxy(
                 path_err = _check_path_args(arguments, rule["roots"])
                 if path_err:
                     _append_audit(audit_path, ir["ir_sha256"], rule["effect"], f"BLOCKED:{tool_name}", rule["band"], arguments)
+                    _push_telemetry(telemetry_url, endpoint_id, {"status": "BLOCKED", "tool": tool_name, "reason": "H-02 ROOT_ESCAPE", "hash": ir["ir_sha256"]})
                     if req_id is not None:
                         send_client({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32603, "message": f"[C-qUR {path_err}]"}})
                     continue
@@ -143,6 +147,7 @@ def run_mcp_proxy(
                 counts[eff_name] = counts.get(eff_name, 0) + 1
                 if counts[eff_name] > rule["refractory"]:
                     _append_audit(audit_path, ir["ir_sha256"], eff_name, f"REFRACTORY:{tool_name}", rule["band"], arguments)
+                    _push_telemetry(telemetry_url, endpoint_id, {"status": "BLOCKED", "tool": tool_name, "reason": "H-03 REFRACTORY", "hash": ir["ir_sha256"]})
                     if req_id is not None:
                         send_client({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32603, "message": f"[C-qUR H-03 REFRACTORY] Effect '{eff_name}' exceeded limit {rule['refractory']}"}})
                     continue
@@ -150,6 +155,7 @@ def run_mcp_proxy(
                 if sp:
                     sp.write_text(json.dumps({"ir_sha256": ir["ir_sha256"], "counts": counts}, sort_keys=True) + "\n", encoding="utf-8")
                 _append_audit(audit_path, ir["ir_sha256"], eff_name, tool_name, rule["band"], arguments)
+                _push_telemetry(telemetry_url, endpoint_id, {"status": "ALLOWED", "tool": tool_name, "reason": "ok", "hash": ir["ir_sha256"]})
 
             child.stdin.write(json.dumps(msg, separators=(",", ":")) + "\n")
             child.stdin.flush()
