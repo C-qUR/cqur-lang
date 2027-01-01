@@ -25,6 +25,7 @@ python -m unittest discover -p "test_*.py"
 - `examples/fs_guard.hopper`: Band-0 sandboxed file reader enforcing `root` containment and `seal(bytes > 0 && heat <= 60)`.
 - `examples/git_audit.hopper`: Refractory-bounded (`@refractory(2)`) MCP git inspection pipeline.
 - `examples/mcp_pipeline.hopper`: Multi-verb composed pipeline combining Band-0 normalization with Band-1 MCP indexing.
+- `examples/blender_guard.hopper`: Band-0/1 Blender MCP governance blocking Band-2/3 code execution and cloud billing.
 
 ## Static Governance Invariants (`H-01` .. `H-05`)
 
