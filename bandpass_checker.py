@@ -40,7 +40,7 @@ def verify_and_lower(prog: HopperProgram) -> Dict[str, Any]:
         inc_mems = [membranes[u] for u in inc.uses if u in membranes]
         if not any(_membrane_permits(m, atom_band) for m in inc_mems):
             raise InvariantError("H-02", "INTAKE_MEMBRANE_DENIED", inc.span, f"No membrane in intake '{inc.name}' allows band {atom_band}", "Attach a membrane with 'allow band 0..1;' to @uses(...).")
-        ir_intakes.append({"name": inc.name, "arg_index": inc.arg_index, "target_atom": inc.target_atom, "min_bytes": min_b, "max_bytes": max_b, "band": atom_band, "uses": inc.uses})
+        roots = [r.root_path for m in inc_mems for r in m.rules if r.action == "root" and r.root_path]; ir_intakes.append({"name": inc.name, "arg_index": inc.arg_index, "target_atom": inc.target_atom, "min_bytes": min_b, "max_bytes": max_b, "band": atom_band, "uses": inc.uses, "root_paths": roots})
     ir_verbs: List[Dict[str, Any]] = []
     for v in prog.verbs:
         declared_mems = [membranes[u] for u in v.uses if u in membranes]
