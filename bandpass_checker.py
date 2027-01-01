@@ -163,7 +163,7 @@ def verify_and_lower(prog: HopperProgram) -> Dict[str, Any]:
         })
 
     ir_body = {
-        "ir_version": "Hopper-IR.v0.1",
+        "ir_version": "C-qUR-IR.v0.1",
         "spec_id": prog.spec_id,
         "membranes": [asdict(m) for m in prog.membranes],
         "atoms": [asdict(a) for a in prog.atoms],

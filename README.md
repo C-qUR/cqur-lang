@@ -1,8 +1,8 @@
-# C-qUR Language (`cqur-lang` v0.8.1)
+# C-qUR Language (`cqur-lang` v0.8.2)
 
 **Deterministic, capability-bounded governance compiler and sub-50-microsecond MCP proxy firewall for AI agents.**
 
-`cqurc` compiles declarative `.cqur` security policies into a verified intermediate representation (`Hopper-IR`), enforcing static safety invariants (`H-01`-`H-05`) before an AI agent ever sees or invokes a tool--and logs tamper-evident `SHA-256` cryptographic receipts for every decision.
+`cqurc` compiles declarative `.cqur` security policies into a verified intermediate representation (`C-qUR-IR`), enforcing static safety invariants (`H-01`-`H-05`) before an AI agent ever sees or invokes a tool--and logs tamper-evident `SHA-256` cryptographic receipts for every decision.
 
 ---
 
@@ -11,7 +11,7 @@
 Install the standalone wheel or source distribution:
 
 ```bash
-pip install cqur_lang-0.8.1-py3-none-any.whl
+pip install cqur_lang-0.8.2-py3-none-any.whl
 ```
 
 Inspect and protect your local AI clients (`AnythingLLM`, `Claude Desktop`, `Cursor`, `VS Code`) in one command:

@@ -49,7 +49,7 @@ def _append_audit(audit_path: Optional[str], ir_sha: str, effect_name: str, tool
 
 def run_governed_pipeline(ir: Dict[str, Any], input_path: str, mcp_cmd: Optional[List[str]] = None, state_path: Optional[str] = None, audit_path: Optional[str] = None) -> Dict[str, Any]:
     if not ir["verbs"]:
-        raise HopperRuntimeError("No verbs declared in Hopper-IR")
+        raise HopperRuntimeError("No verbs declared in C-qUR-IR")
     intake_sha, byte_len = "", 0
     if ir.get("intakes"):
         inc = ir["intakes"][0]

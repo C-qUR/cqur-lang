@@ -48,7 +48,7 @@ def main() -> int:
     ap.add_argument("--bench", action="store_true", help="Run 3-tier speed benchmark (Compiler IR, MCP Firewall, Native C23)")
     ap.add_argument("--demo", action="store_true", help="Run live interactive demo showing allowed vs blocked MCP attacks")
     ap.add_argument("--audit-report", help="Print human-readable summary of a verified JSONL audit log")
-    ap.add_argument("--ir", action="store_true", help="Emit canonical Hopper-IR JSON")
+    ap.add_argument("--ir", action="store_true", help="Emit canonical C-qUR-IR JSON")
     ap.add_argument("--explain", action="store_true", help="Print capability & provenance lineage")
     ap.add_argument("--emit-c", metavar="OUT_C", help="Write generated C23 source file")
     ap.add_argument("--emit-mcp", metavar="OUT_PY", help="Write governed MCP JSON-RPC 2.0 bridge")

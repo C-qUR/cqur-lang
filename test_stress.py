@@ -56,7 +56,7 @@ class TestHopperStress(unittest.TestCase):
             empty_f, over_f, ok_f = tdp / "empty.bin", tdp / "over.bin", tdp / "ok.bin"
             empty_f.write_bytes(b"")
             over_f.write_bytes(b"A" * 4097)
-            ok_f.write_bytes(b"HOPPER_OK")
+            ok_f.write_bytes(b"CQUR_OK")
             self.assertEqual(subprocess.run([str(exe_file)], capture_output=True).returncode, 2)
             self.assertEqual(subprocess.run([str(exe_file), str(empty_f)], capture_output=True).returncode, 2)
             self.assertEqual(subprocess.run([str(exe_file), str(over_f)], capture_output=True).returncode, 2)
