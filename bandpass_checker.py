@@ -3,6 +3,7 @@ import json
 from dataclasses import asdict
 from typing import Any, Dict, List
 from ast_nodes import EffectDecl, HopperProgram, MembraneDecl, Span
+from seal_compiler import compile_seal_predicate
 
 class InvariantError(Exception):
     def __init__(self, code: str, name: str, span: Span, msg: str, hint: str):
@@ -58,6 +59,12 @@ def verify_and_lower(prog: HopperProgram) -> Dict[str, Any]:
         has_perform = any(s.kind == "perform" for s in v.stages)
         eff_counts: Dict[str, int] = {}
 
+        for st in v.stages:
+            if st.kind == "seal":
+                try:
+                    st_c = compile_seal_predicate(st.arg, st.span)
+                except ValueError as ve:
+                    raise InvariantError("H-04", "INVALID_SEAL_PREDICATE", st.span, str(ve), "Use 'heat <= 95' or 'bytes > 0 && heat <= 80'.")
         # H-04: External effects or linear atoms require seal boundary crossing
         if (linear_params or has_perform) and not has_seal:
             raise InvariantError(

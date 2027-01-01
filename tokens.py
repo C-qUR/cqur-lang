@@ -8,7 +8,7 @@ KEYWORDS = frozenset({
 })
 
 SYMBOLS = {
-    "|>": "PIPE",
+    "|>": "PIPE", "&&": "ANDAND", "||": "OROR",
     "->": "ARROW",
     "..": "DOTDOT",
     "<=": "LE",

@@ -1,5 +1,6 @@
 from typing import Any, Dict, List
 from c23_runtime import C23_PRELUDE
+from seal_compiler import compile_seal_predicate
 
 def _c_type(t: str) -> str:
     b = t.split("<", 1)[0]
@@ -47,7 +48,7 @@ def emit_c23(ir: Dict[str, Any]) -> str:
                 en, on = st["verb_name"].split(".", 1)
                 lines.extend([f"    state.value += hopper_eff_{en}_{on}();", "    state.heat += 15u;"])
             elif k == "seal":
-                lines.append("    if (state.heat <= 95u) { state.sealed = true; }")
+                lines.append(f"    if ({compile_seal_predicate(st['arg'])}) {{ state.sealed = true; }}")
         lines.extend(["    return state;", "}", ""])
     if ir["verbs"] and ir["atoms"]:
         v0, a0, intakes = ir["verbs"][0], ir["atoms"][0]["name"], ir.get("intakes", [])
