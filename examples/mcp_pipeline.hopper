@@ -1,0 +1,13 @@
+spec "Examples.McpPipeline.v1"
+membrane SafeZone { allow band 0..1; deny band 2..3; root "C:\\Users\\cqhor\\hopper-lang"; }
+atom TaskPacket { data: Slice<u8, 1..8192>, band: Band<0>, }
+extern "mcp:fs-hopper" effect Indexer @band(1) @refractory(1) {
+    op scan(tag: Str, depth: u32) -> u32;
+}
+intake pkt_in(arg0: Arg<0>) -> TaskPacket @uses(SafeZone)
+verb normalize(p: linear TaskPacket) -> Sealed @band(0) @uses(SafeZone) {
+    p |> observe(check_bounds) |> seal(bytes > 0)
+}
+verb run_pipeline(p: linear TaskPacket) -> Sealed @band(1) @uses(SafeZone, Indexer) {
+    p |> normalize |> perform Indexer.scan("src", 2) |> seal(heat <= 95 && bytes > 0)
+}

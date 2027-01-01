@@ -1,0 +1,10 @@
+spec "Examples.GitAudit.v1"
+membrane RepoBoundary { allow band 0..1; root "C:\\Users\\cqhor\\hopper-lang"; }
+atom RepoProbe { payload: Slice<u8, 1..4096>, band: Band<0>, }
+extern "mcp:git-hopper" effect GitRepo @band(1) @refractory(2) {
+    op status(branch: Str) -> Str;
+}
+intake repo_in(arg0: Arg<0>) -> RepoProbe @uses(RepoBoundary)
+verb inspect_repo(probe: linear RepoProbe) -> Sealed @band(1) @uses(RepoBoundary, GitRepo) {
+    probe |> perform GitRepo.status("main") |> seal(heat <= 80 && bytes > 0)
+}
