@@ -12,6 +12,7 @@ from parser import ParseError, Parser
 
 VERSION = "0.7.0"
 REPO_DIR = Path(__file__).resolve().parent
+SHARED_DIR = Path(sys.prefix) / "share" / "cqur-lang"
 
 def explain_ir(ir: dict) -> str:
     out = [f"Spec:      {ir['spec_id']}", f"IR-SHA256: {ir['ir_sha256']}", f"Membranes: {len(ir['membranes'])}"]
@@ -24,7 +25,7 @@ def _resolve_source(source: str | None, preset: str | None) -> str:
     if preset:
         p_map = {"blender": "blender_guard.cqur", "fs": "fs_guard.cqur", "git": "git_audit.cqur", "mcp": "mcp_pipeline.cqur"}
         if preset in p_map:
-            return (REPO_DIR / "examples" / p_map[preset]).read_text(encoding="utf-8")
+            return ((REPO_DIR / "examples" / p_map[preset]) if (REPO_DIR / "examples" / p_map[preset]).exists() else (SHARED_DIR / "examples" / p_map[preset])).read_text(encoding="utf-8")
         if preset == "safe-default":
             return DEFAULT_POLICY
         raise FileNotFoundError(f"Unknown preset '{preset}' (choose: blender, fs, git, mcp, safe-default)")

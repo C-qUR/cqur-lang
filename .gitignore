@@ -5,3 +5,6 @@ __pycache__/
 *.o
 *.out
 hello.c
+dist/
+build/
+*.egg-info/
