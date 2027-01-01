@@ -12,7 +12,7 @@ from mcp_bridge import emit_mcp_bridge
 from mcp_proxy import run_mcp_proxy
 from parser import ParseError, Parser
 
-VERSION = "0.8.0"
+VERSION = "0.9.0"
 REPO_DIR = Path(__file__).resolve().parent
 SHARED_DIR = Path(sys.prefix) / "share" / "cqur-lang"
 
@@ -39,6 +39,10 @@ def main() -> int:
     ap.add_argument("source", nargs="?", help="Path to .cqur source file")
     ap.add_argument("--version", action="version", version=f"cqurc {VERSION}")
     ap.add_argument("--preset", metavar="NAME", help="Use built-in policy preset (blender, fs, git, mcp, safe-default)")
+    ap.add_argument("--bundle", metavar="BUNDLE_JSON", help="Path to signed C-qUR Enterprise .cqurbundle.json")
+    ap.add_argument("--bundle-key", default="", help="HMAC signing key for --bundle verification")
+    ap.add_argument("--telemetry-url", default="", help="Enterprise collector base URL (e.g. http://127.0.0.1:8443)")
+    ap.add_argument("--endpoint-id", default="local-endpoint", help="Endpoint identifier for --telemetry-url")
     ap.add_argument("--status", action="store_true", help="Inspect detected MCP client configs and protection coverage")
     ap.add_argument("--auto-guard", action="store_true", help="Auto-discover and wrap MCP client configs with C-qUR policies")
     ap.add_argument("--restore-mcp", action="store_true", help="Restore original MCP client configs from .bak backups")
@@ -59,6 +63,23 @@ def main() -> int:
     ap.add_argument("--state", metavar="STATE_JSON", help="Persistent cross-process refractory state JSON")
     ap.add_argument("--audit", metavar="AUDIT_JSONL", help="Append hash-chained JSONL audit entries")
     args = ap.parse_args()
+
+    if args.bundle:
+        from mcp_proxy import load_signed_bundle
+        try:
+            ir = load_signed_bundle(args.bundle, args.bundle_key)
+        except Exception as exc:
+            print(f"[C-qUR-BUNDLE-ERR] {exc}", file=sys.stderr)
+            return 1
+        if args.ir:
+            print(json.dumps(ir, indent=2, sort_keys=True))
+            return 0
+        if args.check:
+            print(f"C-qUR-BUNDLE-OK: {ir['spec_id']} (ir={ir['ir_sha256'][:16]})")
+            return 0
+        if args.guard_mcp:
+            run_mcp_proxy(ir, shlex.split(args.guard_mcp), audit_path=args.audit, telemetry_url=(args.telemetry_url or None), endpoint_id=args.endpoint_id)
+            return 0
 
     if args.verify_audit:
         try:

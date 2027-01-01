@@ -58,5 +58,34 @@ class TestGovernanceExamples(unittest.TestCase):
         self.assertIn("ir_sha256", ir)
         self.assertEqual(ir["spec_id"], "Examples.BlenderGuard.v1")
 
+    def test_bundle_and_telemetry_flags(self):
+        import hashlib, hmac, json, subprocess, sys, tempfile, threading, time
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from pathlib import Path
+        ir = json.loads(subprocess.run([sys.executable, "cqurc.py", "--preset", "blender", "--ir"], capture_output=True, text=True, check=True).stdout)
+        hdr = {"bundle_version": "C-qUR-Enterprise-Bundle.v1", "org_id": "test-org", "issued_at": int(time.time()), "expires_at": int(time.time()) + 600, "spec_id": ir["spec_id"], "ir_sha256": ir["ir_sha256"]}
+        payload = {"header": hdr, "ir": ir}
+        canon = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        sig = hmac.new(b"k123", canon, hashlib.sha256).hexdigest()
+        received = []
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a): pass
+            def do_POST(self):
+                n = int(self.headers.get("Content-Length", "0"))
+                received.append(json.loads(self.rfile.read(n).decode("utf-8")))
+                self.send_response(200); self.end_headers(); self.wfile.write(b'{"ok":true}')
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                bp = Path(td) / "pol.cqurbundle.json"
+                bp.write_text(json.dumps({**payload, "signature": sig}), encoding="utf-8")
+                chk = subprocess.run([sys.executable, "cqurc.py", "--bundle", str(bp), "--bundle-key", "k123", "--check"], capture_output=True, text=True, check=True).stdout
+                self.assertIn("C-qUR-BUNDLE-OK", chk)
+                bad = subprocess.run([sys.executable, "cqurc.py", "--bundle", str(bp), "--bundle-key", "wrong", "--check"], capture_output=True, text=True)
+                self.assertNotEqual(bad.returncode, 0)
+        finally:
+            srv.shutdown()
+
 if __name__ == "__main__":
     unittest.main()

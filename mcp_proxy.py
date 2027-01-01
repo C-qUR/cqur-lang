@@ -1,3 +1,32 @@
+import hashlib as _hl, hmac as _hm, time as _tm, urllib.request as _ur
+
+def load_signed_bundle(bundle_path: str, secret_key: str) -> dict:
+    raw = json.loads(Path(bundle_path).read_text(encoding="utf-8"))
+    if not isinstance(raw, dict) or "header" not in raw or "ir" not in raw or "signature" not in raw:
+        raise ValueError("Malformed policy bundle structure")
+    payload = {"header": raw["header"], "ir": raw["ir"]}
+    canon = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    expected = _hm.new(secret_key.encode("utf-8"), canon, _hl.sha256).hexdigest()
+    if not _hm.compare_digest(str(raw["signature"]), expected):
+        raise ValueError("INVALID_SIGNATURE: Bundle signature verification failed")
+    if int(_tm.time()) > int(raw["header"]["expires_at"]):
+        raise ValueError("EXPIRED_BUNDLE: Policy bundle TTL has expired")
+    if raw["header"]["ir_sha256"] != raw["ir"]["ir_sha256"]:
+        raise ValueError("IR_HASH_MISMATCH: Bundle header does not match embedded C-qUR-IR")
+    return raw["ir"]
+
+def _push_telemetry(telemetry_url: str, endpoint_id: str, record: dict) -> None:
+    if not telemetry_url:
+        return
+    try:
+        req = _ur.Request(
+            telemetry_url.rstrip("/") + "/api/ingest",
+            data=json.dumps({"endpoint_id": endpoint_id, "record": record}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        _ur.urlopen(req, timeout=1.5).read()
+    except Exception:
+        pass
 import json, os, subprocess, sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
