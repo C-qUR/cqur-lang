@@ -11,8 +11,9 @@ from lexer import LexerError, tokenize
 from mcp_bridge import emit_mcp_bridge
 from mcp_proxy import run_mcp_proxy
 from parser import ParseError, Parser
+from verify import run_self_test
 
-VERSION = "0.9.2"
+VERSION = "0.9.4"
 REPO_DIR = Path(__file__).resolve().parent
 SHARED_DIR = Path(sys.prefix) / "share" / "cqur-lang"
 
@@ -49,6 +50,7 @@ def main() -> int:
     ap.add_argument("--config", metavar="MCP_JSON", help="Target specific MCP config JSON for --auto-guard / --restore-mcp")
     ap.add_argument("--verify-audit", metavar="AUDIT_JSONL", help="Verify hash-chained JSONL audit log integrity")
     ap.add_argument("--check", action="store_true", help="Verify H-01..H-05 invariants only")
+    ap.add_argument("--self-test", action="store_true", help="Run built-in zero-trust deterministic self-verification suite")
     ap.add_argument("--bench", action="store_true", help="Run 3-tier speed benchmark (Compiler IR, MCP Firewall, Native C23)")
     ap.add_argument("--demo", action="store_true", help="Run live interactive demo showing allowed vs blocked MCP attacks")
     ap.add_argument("--audit-report", help="Print human-readable summary of a verified JSONL audit log")
@@ -63,6 +65,9 @@ def main() -> int:
     ap.add_argument("--state", metavar="STATE_JSON", help="Persistent cross-process refractory state JSON")
     ap.add_argument("--audit", metavar="AUDIT_JSONL", help="Append hash-chained JSONL audit entries")
     args = ap.parse_args()
+
+    if args.self_test or args.source == "verify":
+        return run_self_test(verbose=True)
 
     if args.bundle:
         from mcp_proxy import load_signed_bundle

@@ -4,11 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cqur-lang"
-version = "0.9.3"
+version = "0.9.4"
 description = "C-qUR Language: Capability-bounded governance compiler and plug-and-play MCP proxy firewall"
 readme = "README.md"
 requires-python = ">=3.10"
-license = {text = "MIT"}
+license = "MIT"
 authors = [{name = "C-qUR"}]
 
 [project.scripts]
@@ -20,7 +20,7 @@ py-modules = [
     "ast_nodes", "auto_guard", "bench_runner", "demo_report", "bandpass_checker", "blood_emitter",
     "c23_emitter", "c23_runtime", "cqurc", "hopper_runner",
     "hopperc", "lexer", "mcp_bridge", "mcp_proxy", "parser",
-    "seal_compiler", "tokens"
+    "seal_compiler", "tokens", "verify"
 ]
 
 [tool.setuptools.data-files]

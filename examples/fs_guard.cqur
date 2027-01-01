@@ -1,5 +1,5 @@
 spec "Examples.FsGuard.v1"
-membrane FsSandbox { allow band 0..1; deny band 2..3; root "C:\\Users\\cqhor\\hopper-lang"; }
+membrane FsSandbox { allow band 0..1; deny band 2..3; root "."; }
 atom FileSlice { payload: Slice<u8, 1..65536>, band: Band<0>, }
 intake file_in(arg0: Arg<1>) -> FileSlice @uses(FsSandbox)
 verb guard_read(doc: linear FileSlice) -> Sealed @band(0) @uses(FsSandbox) {
