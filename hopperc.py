@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 from bandpass_checker import InvariantError, verify_and_lower
 from c23_emitter import emit_c23
+from blood_emitter import emit_blood
 from mcp_bridge import emit_mcp_bridge
 from lexer import LexerError, tokenize
 from parser import ParseError, Parser
@@ -27,6 +28,7 @@ def main() -> int:
     ap.add_argument("--explain", action="store_true", help="Print capability & provenance lineage")
     ap.add_argument("--emit-c", metavar="OUT_C", help="Write generated C23 source file")
     ap.add_argument("--emit-mcp", metavar="OUT_PY", help="Write governed MCP JSON-RPC 2.0 bridge")
+    ap.add_argument("--emit-blood", metavar="OUT_BLOOD", help="Write Blood algebraic-effect source file")
     args = ap.parse_args()
 
     src_text = Path(args.source).read_text(encoding="utf-8")
@@ -41,6 +43,9 @@ def main() -> int:
         print(explain_ir(ir))
     elif args.ir:
         print(json.dumps(ir, indent=2))
+    elif args.emit_blood:
+        Path(args.emit_blood).write_text(emit_blood(ir), encoding="utf-8")
+        print(f"EMITTED_BLOOD: {args.emit_blood} (IR-SHA256={ir['ir_sha256'][:12]})")
     elif args.emit_mcp:
         Path(args.emit_mcp).write_text(emit_mcp_bridge(ir), encoding="utf-8")
         print(f"EMITTED_MCP: {args.emit_mcp} (IR-SHA256={ir['ir_sha256'][:12]})")
