@@ -186,8 +186,14 @@ class Parser:
                     self.eat("RPAREN")
                     stages.append(PipeStage(kind="seal", verb_name="seal", arg=" ".join(cond), span=Span(pt.line, pt.col)))
                 elif self.at("KW", "perform"):
-                    self.eat("KW", "perform"); eff = self.eat("IDENT").value; self.eat("DOT"); op = self.eat("IDENT").value; self.eat("LPAREN"); self.eat("RPAREN")
-                    stages.append(PipeStage(kind="perform", verb_name=f"{eff}.{op}", span=Span(pt.line, pt.col)))
+                    self.eat("KW", "perform"); eff = self.eat("IDENT").value; self.eat("DOT"); op = self.eat("IDENT").value; self.eat("LPAREN")
+                    call_args: List[str] = []
+                    while not self.at("RPAREN") and not self.at("EOF"):
+                        t = self.cur(); self.pos += 1
+                        call_args.append(f'"{t.value}"' if t.kind == "STRING" else t.value)
+                        if self.at("COMMA"): self.eat("COMMA")
+                    self.eat("RPAREN")
+                    stages.append(PipeStage(kind="perform", verb_name=f"{eff}.{op}", args=call_args, span=Span(pt.line, pt.col)))
                 else:
                     fn = self.eat("IDENT").value
                     stages.append(PipeStage(kind="transform", verb_name=fn, span=Span(pt.line, pt.col)))

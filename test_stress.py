@@ -13,7 +13,7 @@ class TestHopperStress(unittest.TestCase):
         atom Meta { root: Str, seal: u32, allow: u32, deny: u32, observe: u32, band: Band<1>, }
         effect Log @band(1) @refractory(2) { op write(msg: Str) -> u32; }
         verb run(m: linear Meta) -> Sealed @band(1) @uses(M, Log) {
-            m |> observe(check) |> perform Log.write() |> perform Log.write() |> seal(heat <= 95)
+            m |> observe(check) |> perform Log.write("audit_ok") |> perform Log.write("audit_ok") |> seal(heat <= 95)
         }
         """
         ir = verify_and_lower(Parser(tokenize(src)).parse_program())

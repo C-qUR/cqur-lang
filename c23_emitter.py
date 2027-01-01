@@ -32,7 +32,8 @@ def emit_c23(ir: Dict[str, Any]) -> str:
             "}", ""])
     for eff in ir["effects"]:
         for op in eff["ops"]:
-            lines.append(f"static inline uint32_t hopper_eff_{eff['name']}_{op['name']}(void) {{ return 1u; }}")
+            op_params = ", ".join(f"{_c_type(pt)} {pn}" for pn, pt in op["params"]) or "void"
+            lines.append(f"static inline uint32_t hopper_eff_{eff['name']}_{op['name']}({op_params}) {{ return 1u; }}")
         lines.append("")
     known_verbs = {vb["name"]: vb for vb in ir["verbs"]}
     for v in ir["verbs"]:
@@ -50,7 +51,8 @@ def emit_c23(ir: Dict[str, Any]) -> str:
                 lines.append("    if (state.value == 0u) { state.heat += 50u; }")
             elif k == "perform":
                 en, on = st["verb_name"].split(".", 1)
-                lines.extend([f"    state.value += hopper_eff_{en}_{on}();", "    state.heat += 15u;"])
+                c_args = ", ".join(st.get("args", []))
+                lines.extend([f"    state.value += hopper_eff_{en}_{on}({c_args});", "    state.heat += 15u;"])
             elif k == "seal":
                 lines.append(f"    if ({compile_seal_predicate(st['arg'])}) {{ state.sealed = true; }}")
         lines.extend(["    return state;", "}", ""])

@@ -116,6 +116,17 @@ def verify_and_lower(prog: HopperProgram) -> Dict[str, Any]:
                         f"Add '{eff_name}' to @uses(...) on '{v.name}'."
                     )
                 eff = effects[eff_name]
+                op_name = st.verb_name.split(".", 1)[1]
+                op_map = {o.name: o for o in eff.ops}
+                if op_name not in op_map:
+                    raise InvariantError("H-02", "UNKNOWN_EFFECT_OP", st.span, f"Effect '{eff.name}' has no operation '{op_name}'", f"Declare 'op {op_name}(...)' inside '{eff.name}'.")
+                op_decl = op_map[op_name]
+                if len(st.args) != len(op_decl.params):
+                    raise InvariantError("H-02", "EFFECT_ARITY_MISMATCH", st.span, f"'{st.verb_name}' expects {len(op_decl.params)} args, got {len(st.args)}", f"Pass {len(op_decl.params)} argument(s) to '{st.verb_name}'.")
+                param_names = {p[0] for p in v.params}
+                for a in st.args:
+                    if not (a.startswith('"') or a.isdigit()) and a not in param_names:
+                        raise InvariantError("H-02", "UNBOUND_EFFECT_ARG", st.span, f"Unbound argument '{a}' in '{st.verb_name}'", f"Pass an in-scope parameter from {sorted(param_names)} or a literal.")
                 # H-01: Band monotonicity
                 if eff.band > v.band:
                     raise InvariantError(

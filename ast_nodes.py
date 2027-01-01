@@ -53,6 +53,7 @@ class PipeStage:
     kind: str
     verb_name: str
     arg: Optional[str] = None
+    args: List[str] = field(default_factory=list)
     span: Span = Span(1, 1)
 
 @dataclass(frozen=True)
