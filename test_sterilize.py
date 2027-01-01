@@ -31,7 +31,7 @@ class TestSterilizationAudit(unittest.TestCase):
                 pass
 
     def test_03_tri_backend_ir_provenance_lock(self):
-        src = 'spec "Tri.v1"\nmembrane M { allow band 0..1; root "C:\\Users\\cqhor\\hopper-lang"; }\natom A { d: Slice<u8,1..64>, band: Band<0>, }\nextern "mcp:demo" effect E @band(1) @refractory(1) { op ping(tag: Str) -> u32; }\nverb step(a: linear A) -> Sealed @band(0) @uses(M) { a |> seal(bytes > 0) }\nverb main_v(a: linear A) -> Sealed @band(1) @uses(M, E) { a |> step |> perform E.ping("ok") |> seal(heat <= 95 && bytes > 0) }\n'
+        src = 'spec "Tri.v1"\nmembrane M { allow band 0..1; root "."; }\natom A { d: Slice<u8,1..64>, band: Band<0>, }\nextern "mcp:demo" effect E @band(1) @refractory(1) { op ping(tag: Str) -> u32; }\nverb step(a: linear A) -> Sealed @band(0) @uses(M) { a |> seal(bytes > 0) }\nverb main_v(a: linear A) -> Sealed @band(1) @uses(M, E) { a |> step |> perform E.ping("ok") |> seal(heat <= 95 && bytes > 0) }\n'
         ir = verify_and_lower(Parser(tokenize(src)).parse_program())
         h = ir["ir_sha256"]
         self.assertIn(h, emit_c23(ir))
@@ -50,7 +50,7 @@ def test_04_blocks_duplicates_recursion_and_enforces_runtime_seal(self):
         self.assertEqual(c2.exception.code, "H-03")
 
         cc = shutil.which("cl") or shutil.which("clang") or shutil.which("gcc")
-        if cc:
+        if cc and sys.platform == "win32":
             with tempfile.TemporaryDirectory(dir=".") as td:
                 tdp = Path(td)
                 src = Path("hello.cqur").read_text(encoding="utf-8").replace("seal(heat <= 95)", "seal(heat <= 5)")

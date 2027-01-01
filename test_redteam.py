@@ -2,6 +2,9 @@ import json, subprocess, sys, tempfile, unittest
 from pathlib import Path
 from hopper_runner import verify_audit_log
 
+REPO_ROOT = Path(__file__).resolve().parent
+ASSETS_ROOT = str(REPO_ROOT / 'assets').replace('\\', '\\\\')
+
 MOCK_SERVER = """import json, sys
 for line in sys.stdin:
     if not line.strip(): continue
@@ -23,7 +26,7 @@ for line in sys.stdin:
 """
 
 STRICT_POLICY = """spec "RedTeam.v1"
-membrane WorkspaceLock { allow band 0..1; deny band 2..3; root "C:\\\\Users\\\\cqhor\\\\hopper-lang\\\\assets"; }
+membrane WorkspaceLock { allow band 0..1; deny band 2..3; root "__ASSETS_ROOT__"; }
 atom SceneQuery { data: Slice<u8, 1..16384>, band: Band<0>, }
 extern "mcp:blender" effect BlenderMcp @band(1) @refractory(5) {
     op get_scene_info(fields: Str) -> u32;
@@ -37,16 +40,16 @@ verb audit_scene(q: linear SceneQuery) -> Sealed @band(1) @uses(WorkspaceLock, B
 
 class TestAdversarialRedTeam(unittest.TestCase):
     def _run_proxy(self, reqs, raw_lines=None, extra_check=None):
-        with tempfile.TemporaryDirectory(dir=r"C:\Users\cqhor\hopper-lang") as td:
+        with tempfile.TemporaryDirectory(dir=str(REPO_ROOT)) as td:
             tdp = Path(td)
             srv, st, aud, pol = tdp / "srv.py", tdp / "state.json", tdp / "audit.jsonl", tdp / "guard.cqur"
             srv.write_text(MOCK_SERVER, encoding="utf-8")
-            pol.write_text(STRICT_POLICY, encoding="utf-8")
+            pol.write_text(STRICT_POLICY.replace("__ASSETS_ROOT__", ASSETS_ROOT), encoding="utf-8")
             payload = raw_lines if raw_lines is not None else ("\n".join(json.dumps(r) for r in reqs) + "\n")
             proc = subprocess.run(
-                [sys.executable, r"C:\Users\cqhor\hopper-lang\cqurc.py", str(pol),
+                [sys.executable, str(REPO_ROOT / "cqurc.py"), str(pol),
                  "--guard-mcp", f"{sys.executable} {srv}", "--state", str(st), "--audit", str(aud)],
-                input=payload, capture_output=True, text=True, cwd=r"C:\Users\cqhor\hopper-lang"
+                input=payload, capture_output=True, text=True, cwd=str(REPO_ROOT)
             )
             resps = {}
             for ln in proc.stdout.splitlines():
@@ -60,9 +63,9 @@ class TestAdversarialRedTeam(unittest.TestCase):
 
     def test_01_sibling_prefix_and_null_byte_blocked(self):
         reqs = [
-            {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "search_assets", "arguments": {"path": r"C:\Users\cqhor\hopper-lang\assets-evil\secret.blend"}}},
+            {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "search_assets", "arguments": {"path": str(REPO_ROOT / "assets-evil" / "secret.blend")}}},
             {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "search_assets", "arguments": {"path": "assets/ok.blend\x00../../Windows/System32/cmd.exe"}}},
-            {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "search_assets", "arguments": {"path": r"C:\Users\cqhor\hopper-lang\assets\valid.blend"}}},
+            {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "search_assets", "arguments": {"path": str(REPO_ROOT / "assets" / "valid.blend")}}},
         ]
         _, resps = self._run_proxy(reqs)
         self.assertIn("error", resps[1], f"Sibling prefix bypass: {resps[1]}")
@@ -113,7 +116,7 @@ class TestAdversarialRedTeam(unittest.TestCase):
 
     def test_07_signed_bundle_rejects_empty_key_and_duplicate_json_keys(self):
         from mcp_proxy import load_signed_bundle
-        with tempfile.TemporaryDirectory(dir=r"C:\Users\cqhor\hopper-lang") as td:
+        with tempfile.TemporaryDirectory(dir=str(REPO_ROOT)) as td:
             bp = Path(td) / "dup.cqurbundle.json"
             bp.write_text('{"header":{"bundle_version":"C-qUR-Enterprise-Bundle.v1"},"header":{},"ir":{},"signature":"00"}', encoding="utf-8")
             with self.assertRaises(ValueError):

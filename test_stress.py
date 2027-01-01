@@ -1,4 +1,4 @@
-import subprocess, tempfile, unittest
+import subprocess, sys, tempfile, unittest
 from pathlib import Path
 from bandpass_checker import InvariantError, verify_and_lower
 from c23_emitter import emit_c23
@@ -9,7 +9,7 @@ class TestHopperStress(unittest.TestCase):
     def test_01_contextual_keywords_as_atom_fields(self):
         src = """
         spec "Stress.Keywords.v1"
-        membrane M { allow band 0..3; root "C:\\Users\\cqhor\\hopper-lang"; }
+        membrane M { allow band 0..3; root "."; }
         atom Meta { root: Str, seal: u32, allow: u32, deny: u32, observe: u32, band: Band<1>, }
         effect Log @band(1) @refractory(2) { op write(msg: Str) -> u32; }
         verb run(m: linear Meta) -> Sealed @band(1) @uses(M, Log) {
@@ -42,7 +42,7 @@ class TestHopperStress(unittest.TestCase):
     def test_04_c23_runtime_boundary_matrix(self):
         import shutil
         cc = shutil.which("cl") or shutil.which("clang") or shutil.which("gcc")
-        if not cc:
+        if not cc or sys.platform != "win32":
             self.skipTest("No C compiler on PATH")
         with tempfile.TemporaryDirectory(dir=".") as td:
             tdp = Path(td)

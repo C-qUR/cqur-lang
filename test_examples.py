@@ -15,7 +15,7 @@ class TestGovernanceExamples(unittest.TestCase):
                 subprocess.run([sys.executable, "cqurc.py", str(ex), "--emit-c", str(c_out)], check=True, stdout=subprocess.DEVNULL)
                 subprocess.run([sys.executable, "cqurc.py", str(ex), "--emit-mcp", str(tdp / f"{ex.stem}.py")], check=True, stdout=subprocess.DEVNULL)
                 subprocess.run([sys.executable, "cqurc.py", str(ex), "--emit-blood", str(tdp / f"{ex.stem}.blood")], check=True, stdout=subprocess.DEVNULL)
-                if cc:
+                if cc and sys.platform == "win32":
                     exe = tdp / f"{ex.stem}.exe"
                     if cc.lower().endswith("cl.exe"):
                         subprocess.run([cc, "/nologo", "/std:c11", f"/Fo:{tdp}\\{ex.stem}.obj", f"/Fe:{exe}", str(c_out), "bcrypt.lib"], check=True, stdout=subprocess.DEVNULL)

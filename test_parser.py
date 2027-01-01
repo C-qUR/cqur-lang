@@ -8,7 +8,7 @@ spec "C-qUR.Hopper.Core.v1"
 membrane FileAudit {
     allow band 0..1;
     deny band 2..3;
-    root "C:\\Users\\cqhor\\blood-project";
+    root "/workspace/project";
 }
 
 atom SourceChunk {
