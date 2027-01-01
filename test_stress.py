@@ -47,7 +47,7 @@ class TestHopperStress(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=".") as td:
             tdp = Path(td)
             c_file, exe_file = tdp / "gate.c", tdp / "gate.exe"
-            ir = verify_and_lower(Parser(tokenize(Path("hello.hopper").read_text(encoding="utf-8"))).parse_program())
+            ir = verify_and_lower(Parser(tokenize(Path("hello.cqur").read_text(encoding="utf-8"))).parse_program())
             c_file.write_text(emit_c23(ir), encoding="utf-8")
             if cc.lower().endswith("cl.exe"):
                 subprocess.run([cc, "/nologo", "/std:c11", f"/Fo:{tdp}\\g.obj", f"/Fe:{exe_file}", str(c_file), "bcrypt.lib"], check=True, stdout=subprocess.DEVNULL)

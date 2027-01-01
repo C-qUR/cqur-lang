@@ -18,7 +18,7 @@ class TestSterilizationAudit(unittest.TestCase):
             self.assertNotIn(b"\r\n", raw, f"CRLF drift in {fname}")
 
     def test_02_fuzz_200_mutations_never_crash_compiler(self):
-        base = Path("hello.hopper").read_text(encoding="utf-8")
+        base = Path("hello.cqur").read_text(encoding="utf-8")
         rng = random.Random(20270101)
         frags = ["&&", "||", "999999", "@band(9)", "seal(x == 1)", "perform Foo.bar(1)", "linear", "..", "->", "|>", "{", "}", "()", '"str"']
         for _ in range(200):
@@ -53,7 +53,7 @@ def test_04_blocks_duplicates_recursion_and_enforces_runtime_seal(self):
         if cc:
             with tempfile.TemporaryDirectory(dir=".") as td:
                 tdp = Path(td)
-                src = Path("hello.hopper").read_text(encoding="utf-8").replace("seal(heat <= 95)", "seal(heat <= 5)")
+                src = Path("hello.cqur").read_text(encoding="utf-8").replace("seal(heat <= 95)", "seal(heat <= 5)")
                 ir = verify_and_lower(Parser(tokenize(src)).parse_program())
                 cf, ef, inf = tdp / "s.c", tdp / "s.exe", tdp / "ok.txt"
                 cf.write_text(emit_c23(ir), encoding="utf-8"); inf.write_bytes(b"OK")

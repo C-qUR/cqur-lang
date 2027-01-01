@@ -16,7 +16,7 @@ class TestMcpBridge(unittest.TestCase):
             tdp = Path(td)
             bridge_py, srv_py = tdp / "bridge.py", tdp / "mock_mcp.py"
             srv_py.write_text(MOCK_SERVER, encoding="utf-8")
-            res = subprocess.run([sys.executable, "hopperc.py", "hello.hopper", "--emit-mcp", str(bridge_py)], capture_output=True, text=True, check=True)
+            res = subprocess.run([sys.executable, "cqurc.py", "hello.cqur", "--emit-mcp", str(bridge_py)], capture_output=True, text=True, check=True)
             self.assertIn("EMITTED_MCP:", res.stdout)
 
             spec = importlib.util.spec_from_file_location("hopper_bridge_test", bridge_py)
@@ -40,7 +40,7 @@ def test_02_persistent_refractory_and_tamper_evident_audit_log(self):
             bridge_py, srv_py = tdp / "bridge.py", tdp / "mock_mcp.py"
             state_f, audit_f = tdp / "state.json", tdp / "audit.jsonl"
             srv_py.write_text(MOCK_SERVER, encoding="utf-8")
-            subprocess.run([sys.executable, "hopperc.py", "hello.hopper", "--emit-mcp", str(bridge_py)], check=True, stdout=subprocess.DEVNULL)
+            subprocess.run([sys.executable, "cqurc.py", "hello.cqur", "--emit-mcp", str(bridge_py)], check=True, stdout=subprocess.DEVNULL)
             spec = importlib.util.spec_from_file_location("hopper_bridge_persist", bridge_py)
             mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
 

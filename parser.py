@@ -52,7 +52,7 @@ class Parser:
         return base
 
     def parse_program(self) -> HopperProgram:
-        self.eat("KW", "spec", hint="Every .hopper file must start with: spec \"...\"")
+        self.eat("KW", "spec", hint="Every .cqur file must start with: spec \"...\"")
         spec_id = self.eat("STRING", hint="Provide a root specification string").value
         membranes, atoms, effects, verbs, intakes = [], [], [], [], []
         while not self.at("EOF"):

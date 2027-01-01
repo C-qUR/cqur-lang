@@ -1,2 +1,2 @@
 @echo off
-python "%~dp0hopperc.py" %*
+python "%~dp0cqurc.py" %*

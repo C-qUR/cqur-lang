@@ -12,7 +12,7 @@ def tokenize(src: str) -> List[Token]:
         if ord(ch) > 127:
             line = src.count("\n", 0, idx) + 1
             col = idx - src.rfind("\n", 0, idx)
-            raise LexerError(f"Non-ASCII byte 0x{ord(ch):02x} forbidden in .hopper source", line, col)
+            raise LexerError(f"Non-ASCII byte 0x{ord(ch):02x} forbidden in .cqur source", line, col)
     tokens: List[Token] = []
     i, n = 0, len(src)
     line, col = 1, 1

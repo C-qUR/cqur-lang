@@ -3,7 +3,7 @@ from pathlib import Path
 
 class TestGovernanceExamples(unittest.TestCase):
     def test_01_all_examples_compile_across_c23_mcp_and_blood(self):
-        examples = sorted(Path("examples").glob("*.hopper"))
+        examples = sorted(Path("examples").glob("*.cqur"))
         self.assertEqual(len(examples), 4)
         cc = shutil.which("cl") or shutil.which("clang") or shutil.which("gcc")
         with tempfile.TemporaryDirectory(dir=".") as td:
@@ -12,9 +12,9 @@ class TestGovernanceExamples(unittest.TestCase):
             good_in.write_bytes(b"verified hopper intake payload")
             for ex in examples:
                 c_out = tdp / f"{ex.stem}.c"
-                subprocess.run([sys.executable, "hopperc.py", str(ex), "--emit-c", str(c_out)], check=True, stdout=subprocess.DEVNULL)
-                subprocess.run([sys.executable, "hopperc.py", str(ex), "--emit-mcp", str(tdp / f"{ex.stem}.py")], check=True, stdout=subprocess.DEVNULL)
-                subprocess.run([sys.executable, "hopperc.py", str(ex), "--emit-blood", str(tdp / f"{ex.stem}.blood")], check=True, stdout=subprocess.DEVNULL)
+                subprocess.run([sys.executable, "cqurc.py", str(ex), "--emit-c", str(c_out)], check=True, stdout=subprocess.DEVNULL)
+                subprocess.run([sys.executable, "cqurc.py", str(ex), "--emit-mcp", str(tdp / f"{ex.stem}.py")], check=True, stdout=subprocess.DEVNULL)
+                subprocess.run([sys.executable, "cqurc.py", str(ex), "--emit-blood", str(tdp / f"{ex.stem}.blood")], check=True, stdout=subprocess.DEVNULL)
                 if cc:
                     exe = tdp / f"{ex.stem}.exe"
                     if cc.lower().endswith("cl.exe"):

@@ -13,12 +13,12 @@ class TestGovernedRunner(unittest.TestCase):
             tdp = Path(td)
             good = tdp / "sample.txt"
             good.write_bytes(b"hello hopper")
-            res = subprocess.run([sys.executable, "hopperc.py", "examples/fs_guard.hopper", "--run", str(good)], capture_output=True, text=True, check=True)
+            res = subprocess.run([sys.executable, "cqurc.py", "examples/fs_guard.cqur", "--run", str(good)], capture_output=True, text=True, check=True)
             receipt = json.loads(res.stdout)
             self.assertEqual(receipt["status"], "SEALED")
             self.assertEqual(receipt["bytes"], 12)
 
-            bad = subprocess.run([sys.executable, "hopperc.py", "examples/fs_guard.hopper", "--run", r"C:\Windows\System32\drivers\etc\hosts"], capture_output=True, text=True)
+            bad = subprocess.run([sys.executable, "cqurc.py", "examples/fs_guard.cqur", "--run", r"C:\Windows\System32\drivers\etc\hosts"], capture_output=True, text=True)
             self.assertNotEqual(bad.returncode, 0)
             self.assertIn("ROOT_ESCAPE", bad.stderr)
 
@@ -27,7 +27,7 @@ class TestGovernedRunner(unittest.TestCase):
             tdp = Path(td)
             srv, pkt, audit = tdp / "srv.py", tdp / "pkt.bin", tdp / "audit.jsonl"
             srv.write_text(MOCK_MCP, encoding="utf-8"); pkt.write_bytes(b"payload")
-            ir = verify_and_lower(Parser(tokenize(Path("examples/mcp_pipeline.hopper").read_text(encoding="utf-8"))).parse_program())
+            ir = verify_and_lower(Parser(tokenize(Path("examples/mcp_pipeline.cqur").read_text(encoding="utf-8"))).parse_program())
             out = run_governed_pipeline(ir, str(pkt), mcp_cmd=[sys.executable, str(srv)], audit_path=str(audit))
             self.assertEqual(out["status"], "SEALED")
             self.assertEqual(out["mcp_calls"], 1)
@@ -38,11 +38,11 @@ def test_03_cli_mcp_cmd_and_persistent_state(self):
             tdp = Path(td)
             srv, pkt, st, aud = tdp / "srv.py", tdp / "pkt.bin", tdp / "state.json", tdp / "audit.jsonl"
             srv.write_text(MOCK_MCP, encoding="utf-8"); pkt.write_bytes(b"cli mcp packet")
-            cmd = [sys.executable, "hopperc.py", "examples/mcp_pipeline.hopper", "--run", str(pkt), "--mcp-cmd", f"{sys.executable} {srv}", "--state", str(st), "--audit", str(aud)]
+            cmd = [sys.executable, "cqurc.py", "examples/mcp_pipeline.cqur", "--run", str(pkt), "--mcp-cmd", f"{sys.executable} {srv}", "--state", str(st), "--audit", str(aud)]
             ok = subprocess.run(cmd, capture_output=True, text=True, check=True)
             self.assertEqual(json.loads(ok.stdout)["mcp_calls"], 1)
             self.assertEqual(verify_audit_log(str(aud)), 1)
-            va = subprocess.run([sys.executable, "hopperc.py", "--verify-audit", str(aud)], capture_output=True, text=True, check=True)
+            va = subprocess.run([sys.executable, "cqurc.py", "--verify-audit", str(aud)], capture_output=True, text=True, check=True)
             self.assertIn("AUDIT_OK", va.stdout)
             blocked = subprocess.run(cmd, capture_output=True, text=True)
             self.assertNotEqual(blocked.returncode, 0)
