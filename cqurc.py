@@ -78,7 +78,7 @@ def main() -> int:
             print(f"C-qUR-BUNDLE-OK: {ir['spec_id']} (ir={ir['ir_sha256'][:16]})")
             return 0
         if args.guard_mcp:
-            run_mcp_proxy(ir, shlex.split(args.guard_mcp), audit_path=args.audit, telemetry_url=(args.telemetry_url or None), endpoint_id=args.endpoint_id)
+            run_mcp_proxy(ir, shlex.split(args.guard_mcp, posix=(sys.platform != "win32")), audit_path=args.audit, telemetry_url=(args.telemetry_url or None), endpoint_id=args.endpoint_id)
             return 0
 
     if args.verify_audit:
