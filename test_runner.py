@@ -1,0 +1,37 @@
+import json, subprocess, sys, tempfile, unittest
+from pathlib import Path
+from bandpass_checker import verify_and_lower
+from hopper_runner import HopperRuntimeError, run_governed_pipeline, verify_audit_log
+from lexer import tokenize
+from parser import Parser
+
+MOCK_MCP = 'import json, sys\nfor ln in sys.stdin:\n    m = json.loads(ln)\n    print(json.dumps({"jsonrpc":"2.0","id":m["id"],"result":{"ok":True}}), flush=True)\n'
+
+class TestGovernedRunner(unittest.TestCase):
+    def test_01_cli_run_and_root_containment(self):
+        with tempfile.TemporaryDirectory(dir=".") as td:
+            tdp = Path(td)
+            good = tdp / "sample.txt"
+            good.write_bytes(b"hello hopper")
+            res = subprocess.run([sys.executable, "hopperc.py", "examples/fs_guard.hopper", "--run", str(good)], capture_output=True, text=True, check=True)
+            receipt = json.loads(res.stdout)
+            self.assertEqual(receipt["status"], "SEALED")
+            self.assertEqual(receipt["bytes"], 12)
+
+            bad = subprocess.run([sys.executable, "hopperc.py", "examples/fs_guard.hopper", "--run", r"C:\Windows\System32\drivers\etc\hosts"], capture_output=True, text=True)
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertIn("ROOT_ESCAPE", bad.stderr)
+
+    def test_02_live_mcp_pipeline_execution_with_audit(self):
+        with tempfile.TemporaryDirectory(dir=".") as td:
+            tdp = Path(td)
+            srv, pkt, audit = tdp / "srv.py", tdp / "pkt.bin", tdp / "audit.jsonl"
+            srv.write_text(MOCK_MCP, encoding="utf-8"); pkt.write_bytes(b"payload")
+            ir = verify_and_lower(Parser(tokenize(Path("examples/mcp_pipeline.hopper").read_text(encoding="utf-8"))).parse_program())
+            out = run_governed_pipeline(ir, str(pkt), mcp_cmd=[sys.executable, str(srv)], audit_path=str(audit))
+            self.assertEqual(out["status"], "SEALED")
+            self.assertEqual(out["mcp_calls"], 1)
+            self.assertEqual(verify_audit_log(str(audit)), 1)
+
+if __name__ == "__main__":
+    unittest.main()
