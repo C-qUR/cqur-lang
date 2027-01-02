@@ -1,7 +1,7 @@
 import io, json, sys, tempfile
 from pathlib import Path
 from bandpass_checker import verify_and_lower
-from hopper_runner import verify_audit_log
+from cqur_runner import verify_audit_log
 from lexer import tokenize
 from mcp_proxy import run_mcp_proxy
 from merkle_ledger import verify_merkle_ledger

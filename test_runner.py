@@ -2,7 +2,7 @@ import json, subprocess, sys, tempfile, unittest
 from pathlib import Path
 OUTSIDE_PATH = r'C:\Windows\System32\drivers\etc\hosts' if sys.platform == 'win32' else '/etc/passwd'
 from bandpass_checker import verify_and_lower
-from hopper_runner import HopperRuntimeError, run_governed_pipeline, verify_audit_log
+from cqur_runner import CqurRuntimeError, run_governed_pipeline, verify_audit_log
 from lexer import tokenize
 from parser import Parser
 
@@ -13,11 +13,11 @@ class TestGovernedRunner(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=".") as td:
             tdp = Path(td)
             good = tdp / "sample.txt"
-            good.write_bytes(b"hello hopper")
+            good.write_bytes(b"hello cqur")
             res = subprocess.run([sys.executable, "cqurc.py", "examples/fs_guard.cqur", "--run", str(good)], capture_output=True, text=True, check=True)
             receipt = json.loads(res.stdout)
             self.assertEqual(receipt["status"], "SEALED")
-            self.assertEqual(receipt["bytes"], 12)
+            self.assertEqual(receipt["bytes"], 10)
 
             bad = subprocess.run([sys.executable, "cqurc.py", "examples/fs_guard.cqur", "--run", OUTSIDE_PATH], capture_output=True, text=True)
             self.assertNotEqual(bad.returncode, 0)

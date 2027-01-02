@@ -1,7 +1,7 @@
 """L4 systems-security frontier tests for C-qUR v1.0.3.
 
 Covers:
-1. TOCTOU-free C23 confined file intake (`hopper_open_confined`).
+1. TOCTOU-free C23 confined file intake (`cqur_open_confined`).
 2. Outbound secret/credential exfiltration blocking in `mcp_proxy.py`.
 3. Inbound prompt-injection taint flagging, NUL rejection, and >1 MiB overflow guard.
 4. External Merkle root anchoring detecting same-UID wipe-and-rewrite attacks.
@@ -35,7 +35,7 @@ class TestL4Frontiers(unittest.TestCase):
         src = Path("hello.cqur").read_text(encoding="utf-8")
         ir = verify_and_lower(Parser(tokenize(src)).parse_program())
         c_src = emit_c23(ir)
-        self.assertIn("hopper_open_confined", c_src)
+        self.assertIn("cqur_open_confined", c_src)
 
         with tempfile.TemporaryDirectory(dir=".") as td:
             tdp = Path(td)

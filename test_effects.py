@@ -20,8 +20,8 @@ class TestEffectArguments(unittest.TestCase):
     def test_02_emits_typed_c23_effect_signature_and_call(self):
         ok = 'spec "E"\nmembrane M { allow band 0..1; }\natom A { b: Slice<u8,1..8>, band: Band<0>, }\neffect Audit @band(1) @refractory(1) { op record(tag: Str, code: u32) -> u32; }\nverb v(a: linear A) -> Sealed @band(1) @uses(M, Audit) { a |> perform Audit.record("boot", 42) |> seal(bytes > 0) }'
         c_out = emit_c23(verify_and_lower(Parser(tokenize(ok)).parse_program()))
-        self.assertIn("hopper_eff_Audit_record(const char* tag, uint32_t code)", c_out)
-        self.assertIn('hopper_eff_Audit_record("boot", 42)', c_out)
+        self.assertIn("cqur_eff_Audit_record(const char* tag, uint32_t code)", c_out)
+        self.assertIn('cqur_eff_Audit_record("boot", 42)', c_out)
 
 if __name__ == "__main__":
     unittest.main()

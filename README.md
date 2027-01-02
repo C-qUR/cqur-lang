@@ -47,7 +47,7 @@ Run `python cqurc.py --bench`, `python cqurc.py --preset blender --bench-shm`, o
 | **5. Native C23 In-Process Floor** | Compiled C23 filesystem membrane check (`--emit-c`) | **225.26 ns** / op (ref: `232.58 ns`) | **4,400,000 ops/sec** |
 | **6. Offline Merkle Replay (`E_up`)** | Full chain + state replay + `O(log N)` proof (`cqur-replay`) | **27.38 us** / receipt (`N=1,000`) | **36,523 receipts/sec** |
 
-> **Security-vs-Latency Note:** Pure SHM policy verdicts stay sub-microsecond (`142.95 - 155.54 ns` C23<->C23, `797 - 964 ns` Python<->C23). Real OS-kernel symlink/junction path resolution (`GetFinalPathNameByHandleA` on Windows NTFS / `open(O_NOFOLLOW)` + `realpath` on POSIX) adds OS handle overhead (`35.35 us` SHM+Path, `~55 - 59 us` standalone `hopper_open_confined`) to eliminate symlink escapes and TOCTOU races.
+> **Security-vs-Latency Note:** Pure SHM policy verdicts stay sub-microsecond (`142.95 - 155.54 ns` C23<->C23, `797 - 964 ns` Python<->C23). Real OS-kernel symlink/junction path resolution (`GetFinalPathNameByHandleA` on Windows NTFS / `open(O_NOFOLLOW)` + `realpath` on POSIX) adds OS handle overhead (`35.35 us` SHM+Path, `~55 - 59 us` standalone `cqur_open_confined`) to eliminate symlink escapes and TOCTOU races.
 
 ---
 

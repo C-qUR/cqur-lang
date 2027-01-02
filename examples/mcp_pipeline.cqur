@@ -1,7 +1,7 @@
 spec "Examples.McpPipeline.v1"
 membrane SafeZone { allow band 0..1; deny band 2..3; root "."; }
 atom TaskPacket { data: Slice<u8, 1..8192>, band: Band<0>, }
-extern "mcp:fs-hopper" effect Indexer @band(1) @refractory(1) {
+extern "mcp:fs-cqur" effect Indexer @band(1) @refractory(1) {
     op scan(tag: Str, depth: u32) -> u32;
 }
 intake pkt_in(arg0: Arg<1>) -> TaskPacket @uses(SafeZone)

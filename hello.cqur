@@ -1,4 +1,4 @@
-spec "C-qUR.Hopper.Hello.v2"
+spec "C-qUR.Core.Hello.v2"
 
 membrane LocalAudit {
     allow band 0..1;
@@ -13,7 +13,7 @@ atom SourceChunk {
 
 intake FileIntake(path: Arg<1>) -> SourceChunk @uses(LocalAudit)
 
-extern "mcp:git-hopper" effect GitInspect @band(0) @refractory(3) {
+extern "mcp:git-cqur" effect GitInspect @band(0) @refractory(3) {
     op git_status() -> Str;
 }
 

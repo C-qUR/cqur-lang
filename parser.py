@@ -1,6 +1,6 @@
 from typing import List, Optional, Tuple
 from ast_nodes import (
-    AtomDecl, AtomField, EffectDecl, EffectOp, HopperProgram,
+    AtomDecl, AtomField, EffectDecl, EffectOp, CqurProgram,
     IntakeDecl, MembraneDecl, MembraneRule, PipeStage, Span, VerbDecl
 )
 from tokens import Token
@@ -51,7 +51,7 @@ class Parser:
             return f"{base}<{''.join(parts)}>"
         return base
 
-    def parse_program(self) -> HopperProgram:
+    def parse_program(self) -> CqurProgram:
         self.eat("KW", "spec", hint="Every .cqur file must start with: spec \"...\"")
         spec_id = self.eat("STRING", hint="Provide a root specification string").value
         membranes, atoms, effects, verbs, intakes = [], [], [], [], []
@@ -69,7 +69,7 @@ class Parser:
                 verbs.append(self.parse_verb())
             else:
                 raise ParseError(f"Unexpected token '{t.value}'", t, hint="Use membrane, atom, effect, or verb.")
-        return HopperProgram(spec_id=spec_id, membranes=membranes, atoms=atoms, effects=effects, verbs=verbs, intakes=intakes)
+        return CqurProgram(spec_id=spec_id, membranes=membranes, atoms=atoms, effects=effects, verbs=verbs, intakes=intakes)
 
     def parse_membrane(self) -> MembraneDecl:
         kw = self.eat("KW", "membrane")

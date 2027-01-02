@@ -37,14 +37,14 @@ typedef struct {
     bool sealed;
     char intake_sha256[65];
     const char* ir_sha256;
-} hopper_sealed_t;
+} cqur_sealed_t;
 
-static inline uint32_t hopper_sat_add_u32(uint32_t a, uint32_t b) {
+static inline uint32_t cqur_sat_add_u32(uint32_t a, uint32_t b) {
     return (a > 0xFFFFFFFFu - b) ? 0xFFFFFFFFu : (a + b);
 }
 
 #if defined(_WIN32)
-static void hopper_sha256_hex(const uint8_t* data, size_t len, char out[65]) {
+static void cqur_sha256_hex(const uint8_t* data, size_t len, char out[65]) {
     BCRYPT_ALG_HANDLE hAlg = NULL;
     BCRYPT_HASH_HANDLE hHash = NULL;
     uint8_t raw[32] = {0};
@@ -64,7 +64,7 @@ static void hopper_sha256_hex(const uint8_t* data, size_t len, char out[65]) {
     out[64] = '\0';
 }
 
-static bool hopper_resolve_win32(const char* in, char out[MAX_PATH]) {
+static bool cqur_resolve_win32(const char* in, char out[MAX_PATH]) {
     char tmp[MAX_PATH];
     if (!in || !_fullpath(tmp, in, MAX_PATH)) return false;
     size_t len = strlen(tmp);
@@ -124,15 +124,15 @@ static bool hopper_resolve_win32(const char* in, char out[MAX_PATH]) {
     return true;
 }
 
-static bool hopper_within_root(const char* path, const char* root) {
+static bool cqur_within_root(const char* path, const char* root) {
     char rp[MAX_PATH] = {0}, rr[MAX_PATH] = {0};
-    if (!hopper_resolve_win32(path, rp) || !hopper_resolve_win32(root, rr)) return false;
+    if (!cqur_resolve_win32(path, rp) || !cqur_resolve_win32(root, rr)) return false;
     size_t rlen = strlen(rr);
     if (_strnicmp(rp, rr, rlen) != 0) return false;
     return rp[rlen] == '\0' || rp[rlen] == '\\' || rp[rlen] == '/';
 }
 
-static FILE* hopper_open_confined(const char* path, const char* const* roots, size_t nroots) {
+static FILE* cqur_open_confined(const char* path, const char* const* roots, size_t nroots) {
     if (!path) return NULL;
     HANDLE h = CreateFileA(
         path, GENERIC_READ, FILE_SHARE_READ, NULL,
@@ -157,7 +157,7 @@ static FILE* hopper_open_confined(const char* path, const char* const* roots, si
         bool ok = false;
         for (size_t i = 0; i < nroots; ++i) {
             char rr[MAX_PATH];
-            if (hopper_resolve_win32(roots[i], rr)) {
+            if (cqur_resolve_win32(roots[i], rr)) {
                 size_t rlen = strlen(rr);
                 if (_strnicmp(rp, rr, rlen) == 0 && (rp[rlen] == '\0' || rp[rlen] == '\\' || rp[rlen] == '/')) {
                     ok = true; break;
@@ -173,11 +173,11 @@ static FILE* hopper_open_confined(const char* path, const char* const* roots, si
     return fp;
 }
 #else
-static inline uint32_t hopper_rotr32(uint32_t x, uint32_t n) {
+static inline uint32_t cqur_rotr32(uint32_t x, uint32_t n) {
     return (x >> n) | (x << (32u - n));
 }
 
-static void hopper_sha256_transform(uint32_t state[8], const uint8_t block[64]) {
+static void cqur_sha256_transform(uint32_t state[8], const uint8_t block[64]) {
     static const uint32_t K[64] = {
         0x428a2f98u,0x71374491u,0xb5c0fbcfu,0xe9b5dba5u,0x3956c25bu,0x59f111f1u,0x923f82a4u,0xab1c5ed5u,
         0xd807aa98u,0x12835b01u,0x243185beu,0x550c7dc3u,0x72be5d74u,0x80deb1feu,0x9bdc06a7u,0xc19bf174u,
@@ -196,17 +196,17 @@ static void hopper_sha256_transform(uint32_t state[8], const uint8_t block[64]) 
                ((uint32_t)block[i * 4 + 3]);
     }
     for (int i = 16; i < 64; ++i) {
-        uint32_t s0 = hopper_rotr32(w[i - 15], 7u) ^ hopper_rotr32(w[i - 15], 18u) ^ (w[i - 15] >> 3);
-        uint32_t s1 = hopper_rotr32(w[i - 2], 17u) ^ hopper_rotr32(w[i - 2], 19u) ^ (w[i - 2] >> 10);
+        uint32_t s0 = cqur_rotr32(w[i - 15], 7u) ^ cqur_rotr32(w[i - 15], 18u) ^ (w[i - 15] >> 3);
+        uint32_t s1 = cqur_rotr32(w[i - 2], 17u) ^ cqur_rotr32(w[i - 2], 19u) ^ (w[i - 2] >> 10);
         w[i] = w[i - 16] + s0 + w[i - 7] + s1;
     }
     uint32_t a = state[0], b = state[1], c = state[2], d = state[3];
     uint32_t e = state[4], f = state[5], g = state[6], h = state[7];
     for (int i = 0; i < 64; ++i) {
-        uint32_t S1 = hopper_rotr32(e, 6u) ^ hopper_rotr32(e, 11u) ^ hopper_rotr32(e, 25u);
+        uint32_t S1 = cqur_rotr32(e, 6u) ^ cqur_rotr32(e, 11u) ^ cqur_rotr32(e, 25u);
         uint32_t ch = (e & f) ^ ((~e) & g);
         uint32_t t1 = h + S1 + ch + K[i] + w[i];
-        uint32_t S0 = hopper_rotr32(a, 2u) ^ hopper_rotr32(a, 13u) ^ hopper_rotr32(a, 22u);
+        uint32_t S0 = cqur_rotr32(a, 2u) ^ cqur_rotr32(a, 13u) ^ cqur_rotr32(a, 22u);
         uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
         uint32_t t2 = S0 + maj;
         h = g; g = f; f = e; e = d + t1;
@@ -216,7 +216,7 @@ static void hopper_sha256_transform(uint32_t state[8], const uint8_t block[64]) 
     state[4] += e; state[5] += f; state[6] += g; state[7] += h;
 }
 
-static void hopper_sha256_hex(const uint8_t* data, size_t len, char out[65]) {
+static void cqur_sha256_hex(const uint8_t* data, size_t len, char out[65]) {
     uint32_t state[8] = {
         0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u, 0xa54ff53au,
         0x510e527fu, 0x9b05688cu, 0x1f83d9abu, 0x5be0cd19u
@@ -226,14 +226,14 @@ static void hopper_sha256_hex(const uint8_t* data, size_t len, char out[65]) {
     for (size_t i = 0; i < len; ++i) {
         buf[pos++] = data[i];
         if (pos == 64u) {
-            hopper_sha256_transform(state, buf);
+            cqur_sha256_transform(state, buf);
             pos = 0u;
         }
     }
     buf[pos++] = 0x80u;
     if (pos > 56u) {
         while (pos < 64u) buf[pos++] = 0u;
-        hopper_sha256_transform(state, buf);
+        cqur_sha256_transform(state, buf);
         pos = 0u;
     }
     while (pos < 56u) buf[pos++] = 0u;
@@ -241,7 +241,7 @@ static void hopper_sha256_hex(const uint8_t* data, size_t len, char out[65]) {
     for (int i = 0; i < 8; ++i) {
         buf[56 + i] = (uint8_t)((bitlen >> (56 - i * 8)) & 0xFFu);
     }
-    hopper_sha256_transform(state, buf);
+    cqur_sha256_transform(state, buf);
     static const char hex[] = "0123456789abcdef";
     for (int i = 0; i < 8; ++i) {
         for (int j = 0; j < 4; ++j) {
@@ -253,7 +253,7 @@ static void hopper_sha256_hex(const uint8_t* data, size_t len, char out[65]) {
     out[64] = '\0';
 }
 
-static bool hopper_resolve_posix(const char* in, char out[PATH_MAX]) {
+static bool cqur_resolve_posix(const char* in, char out[PATH_MAX]) {
     if (!in || in[0] == '\0') return false;
     char tmp[PATH_MAX];
     if (in[0] == '/') {
@@ -323,15 +323,15 @@ static bool hopper_resolve_posix(const char* in, char out[PATH_MAX]) {
     return true;
 }
 
-static bool hopper_within_root(const char* path, const char* root) {
+static bool cqur_within_root(const char* path, const char* root) {
     char rp[PATH_MAX] = {0}, rr[PATH_MAX] = {0};
-    if (!hopper_resolve_posix(path, rp) || !hopper_resolve_posix(root, rr)) return false;
+    if (!cqur_resolve_posix(path, rp) || !cqur_resolve_posix(root, rr)) return false;
     size_t rlen = strlen(rr);
     if (strncmp(rp, rr, rlen) != 0) return false;
     return rp[rlen] == '\0' || rp[rlen] == '/';
 }
 
-static FILE* hopper_open_confined(const char* path, const char* const* roots, size_t nroots) {
+static FILE* cqur_open_confined(const char* path, const char* const* roots, size_t nroots) {
     if (!path) return NULL;
     int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     if (fd < 0) return NULL;
@@ -347,7 +347,7 @@ static FILE* hopper_open_confined(const char* path, const char* const* roots, si
         bool ok = false;
         for (size_t i = 0; i < nroots; ++i) {
             char rr[PATH_MAX];
-            if (hopper_resolve_posix(roots[i], rr)) {
+            if (cqur_resolve_posix(roots[i], rr)) {
                 size_t rlen = strlen(rr);
                 if (strncmp(rp, rr, rlen) == 0 && (rp[rlen] == '\0' || rp[rlen] == '/')) {
                     ok = true; break;

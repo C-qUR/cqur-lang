@@ -7,7 +7,7 @@ from bench_runner import run_benchmark
 from demo_report import format_audit_report, run_demo
 from blood_emitter import emit_blood
 from c23_emitter import emit_c23
-from hopper_runner import HopperRuntimeError, run_governed_pipeline, verify_audit_log
+from cqur_runner import CqurRuntimeError, run_governed_pipeline, verify_audit_log
 from lexer import LexerError, tokenize
 from mcp_bridge import emit_mcp_bridge
 from mcp_proxy import run_mcp_proxy
@@ -239,7 +239,7 @@ def main() -> int:
                 Path(args.anchor_out).write_bytes((rep["merkle_root"] + "\n").encode("ascii"))
             print(f"AUDIT_OK: {args.verify_audit} (entries={rep['entries']}, merkle_root={rep['merkle_root'][:16]})")
             return 0
-        except (HopperRuntimeError, MerkleLedgerError) as exc:
+        except (CqurRuntimeError, MerkleLedgerError) as exc:
             print(str(exc), file=sys.stderr); return 2
 
     if args.replay:
@@ -384,13 +384,13 @@ def main() -> int:
         try:
             gcmd = shlex.split(args.guard_mcp, posix=(sys.platform != "win32"))
             return _run_guarded_mcp_auto_shm(ir, gcmd, args)
-        except HopperRuntimeError as exc:
+        except CqurRuntimeError as exc:
             print(str(exc), file=sys.stderr); return 2
     elif args.run:
         try:
             mcmd = shlex.split(args.mcp_cmd, posix=(sys.platform != "win32")) if args.mcp_cmd else None
             print(json.dumps(run_governed_pipeline(ir, args.run, mcp_cmd=mcmd, state_path=args.state, audit_path=args.audit), indent=2))
-        except HopperRuntimeError as exc:
+        except CqurRuntimeError as exc:
             print(str(exc), file=sys.stderr); return 2
     elif args.emit_blood:
         Path(args.emit_blood).write_text(emit_blood(ir), encoding="utf-8")

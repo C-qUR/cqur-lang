@@ -80,13 +80,13 @@ type_expr      ::= IDENT ( "<" type_arg+ ">" )? ;
 - **`H-01` Bandpass Monotonicity & Canonical Tool Identity (`bandpass_checker.py`, `mcp_proxy.py`, `shm_ipc.py`):**
   - Static: for every verb `v` calling `transform callee`, `callee.band <= v.band` (`VERB_BAND_ESCALATION`); for every `perform E.op(...)`, `E.band <= v.band` (`BAND_ESCALATION`).
   - Runtime: tool name must be non-NUL and invariant under `NFKC` normalization (and printable 7-bit ASCII in C23 SHM); unlisted tools are denied (`CANONICAL_DENY`, `H-01/H-02 DENIED`, `H-01_CANONICAL_DENY`).
-- **`H-02` Default-Deny Capability Scoping & Root Containment (`bandpass_checker.py`, `hopper_runner.py`, `mcp_proxy.py`, `c23_runtime.py`, `shm_ipc.py`):**
+- **`H-02` Default-Deny Capability Scoping & Root Containment (`bandpass_checker.py`, `cqur_runner.py`, `mcp_proxy.py`, `c23_runtime.py`, `shm_ipc.py`):**
   - `_membrane_permits(M, b)` initializes `allowed = False`; matching `allow band lo..hi` sets `True`; matching `deny band lo..hi` immediately returns `False` (deny-overrides-allow).
   - Statically checks: `UNKNOWN_ATOM`, `INVALID_TYPE_BOUNDS`, `INTAKE_MEMBRANE_DENIED`, `UNDECLARED_CAPABILITY`, `UNKNOWN_EFFECT`, `MISSING_USES_EFFECT`, `UNKNOWN_EFFECT_OP`, `EFFECT_ARITY_MISMATCH`, `UNBOUND_EFFECT_ARG`, `MEMBRANE_DENIED`.
   - Runtime/C23 checks: recursive path extraction, `file://` URI decoding, `realpath`/`_fullpath` + `commonpath` containment with boundary separator check, NUL-byte rejection (`NULL_BYTE_INJECTION`, `H-02_NULL_BYTE`), sibling-prefix escape rejection (`ROOT_ESCAPE`, `H-02_ROOT_ESCAPE`), and intake byte bounds (`INTAKE_SIZE`).
-- **`H-03` Refractory Rate Ceilings (`bandpass_checker.py`, `hopper_runner.py`, `mcp_proxy.py`, `shm_ipc.py`):**
+- **`H-03` Refractory Rate Ceilings (`bandpass_checker.py`, `cqur_runner.py`, `mcp_proxy.py`, `shm_ipc.py`):**
   Static per-verb and runtime per-session call counts for effect `E` satisfy `count(E) <= E.@refractory(N)` (`REFRACTORY_EXCEEDED`, `REFRACTORY_RUNTIME`, `H-03 REFRACTORY`, `H-03_REFRACTORY`).
-- **`H-04` Seal Boundary Crossing (`bandpass_checker.py`, `seal_compiler.py`, `hopper_runner.py`):**
+- **`H-04` Seal Boundary Crossing (`bandpass_checker.py`, `seal_compiler.py`, `cqur_runner.py`):**
   Any verb declaring a `linear` parameter or invoking `perform` must include a `seal(...)` stage (`UNSEALED_BOUNDARY`). Clauses are restricted to `{heat, bytes, band}` (`INVALID_SEAL_PREDICATE`) and must evaluate to True at exit (`SEAL_REJECTED`).
 - **`H-05` Linear Resource Consumption (`bandpass_checker.py`):**
   At most one `linear` parameter per verb (`LINEAR_MULTI_PARAM`); must enter as stage 0 `source` (`LINEAR_UNCONSUMED`); must terminate on `seal` or `transform` (`LINEAR_DANGLING_BORROW`).

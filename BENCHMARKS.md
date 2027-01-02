@@ -12,19 +12,19 @@ All measurements below were captured at commit lineage through `02715b3` on `AMD
 | **2. Live MCP Stdio Proxy** | 1,000 JSON-RPC `tools/call` calls (`--guard-mcp`) | **62.35 - 66.56 us** / call (ref baseline: `47.15 us`) | **15,024 - 16,038 calls/sec** |
 | **3. Native C23 Binary (`/O2`)** | 1,000,000 lexical checks (v1.0.0 floor) / 10,000 kernel-resolved checks (v1.0.3 NTFS) | **225.26 ns** (lexical) / **~55 us** (NTFS handle) | **4.4M ops/s** (lexical) |
 
-> **v1.0.2/v1.0.3 Security-vs-Latency Note:** Pure SHM policy mediation stays sub-microsecond (`143 - 156 ns` C23<->C23, `865 - 964 ns` Python<->C23). Standalone C23 file intake (`hopper_open_confined`) and `hopper_within_root` now invoke real OS kernel symlink/junction resolution (`GetFinalPathNameByHandleA` on Windows NTFS / `open(O_NOFOLLOW)` + `realpath` on POSIX), which intentionally trades lexical speed (`225 ns`) for kernel-verified confinement (`~55 us` on NTFS) and TOCTOU elimination.
+> **v1.0.2/v1.0.3 Security-vs-Latency Note:** Pure SHM policy mediation stays sub-microsecond (`143 - 156 ns` C23<->C23, `865 - 964 ns` Python<->C23). Standalone C23 file intake (`cqur_open_confined`) and `cqur_within_root` now invoke real OS kernel symlink/junction resolution (`GetFinalPathNameByHandleA` on Windows NTFS / `open(O_NOFOLLOW)` + `realpath` on POSIX), which intentionally trades lexical speed (`225 ns`) for kernel-verified confinement (`~55 us` on NTFS) and TOCTOU elimination.
 
 ---
 
 ## 2. Track A: Verified Static Invariants (`H-00`..`H-05`, In-Repo Ground Truth)
 
-Extracted directly from `lexer.py`, `parser.py`, `bandpass_checker.py`, `seal_compiler.py`, `hopper_runner.py`, and `mcp_proxy.py` (Track A SMT/proof artifacts maintained separately on disk by operator):
+Extracted directly from `lexer.py`, `parser.py`, `bandpass_checker.py`, `seal_compiler.py`, `cqur_runner.py`, and `mcp_proxy.py` (Track A SMT/proof artifacts maintained separately on disk by operator):
 
 - **`H-00` Lexical & Syntactic Boundary (`lexer.py`, `parser.py`):** Strict 7-bit ASCII (`ord(ch) <= 127`); mandatory root `spec "..."` header; deterministic LL(1) parse.
 - **`H-01` Bandpass Monotonicity & Canonical Tool Identity (`bandpass_checker.py`, `mcp_proxy.py`):** Sub-verb `transform` calls require `callee.band <= v.band` (`VERB_BAND_ESCALATION`); `perform E.op(...)` requires `eff.band <= v.band` (`BAND_ESCALATION`); runtime proxy rejects NUL bytes and non-NFKC Unicode homoglyphs (`CANONICAL_DENY`).
-- **`H-02` Default-Deny Capabilities & Membrane Root Containment (`bandpass_checker.py`, `hopper_runner.py`, `mcp_proxy.py`, `c23_runtime.py`):** Deny-overrides-allow band evaluation (`_membrane_permits`); every `@uses(...)` capability, effect, op, arity, and non-literal argument statically validated; runtime/C23 path arguments canonicalized (`realpath`/`_fullpath` + `commonpath`, `file://` normalized) with NUL-byte and sibling-prefix rejection (`ROOT_ESCAPE`).
-- **`H-03` Refractory Rate Ceilings (`bandpass_checker.py`, `hopper_runner.py`, `mcp_proxy.py`, `shm_ipc.py`):** Static and runtime per-effect invocation count bounded by `@refractory(N)` (`REFRACTORY_EXCEEDED` / `REFRACTORY_RUNTIME`).
-- **`H-04` Seal Boundary Crossing (`bandpass_checker.py`, `seal_compiler.py`, `hopper_runner.py`):** Any verb holding a `linear` parameter or executing `perform` must cross `seal(...)` with statically validated clauses over `{heat, bytes, band}` (`UNSEALED_BOUNDARY`, `INVALID_SEAL_PREDICATE`, `SEAL_REJECTED`).
+- **`H-02` Default-Deny Capabilities & Membrane Root Containment (`bandpass_checker.py`, `cqur_runner.py`, `mcp_proxy.py`, `c23_runtime.py`):** Deny-overrides-allow band evaluation (`_membrane_permits`); every `@uses(...)` capability, effect, op, arity, and non-literal argument statically validated; runtime/C23 path arguments canonicalized (`realpath`/`_fullpath` + `commonpath`, `file://` normalized) with NUL-byte and sibling-prefix rejection (`ROOT_ESCAPE`).
+- **`H-03` Refractory Rate Ceilings (`bandpass_checker.py`, `cqur_runner.py`, `mcp_proxy.py`, `shm_ipc.py`):** Static and runtime per-effect invocation count bounded by `@refractory(N)` (`REFRACTORY_EXCEEDED` / `REFRACTORY_RUNTIME`).
+- **`H-04` Seal Boundary Crossing (`bandpass_checker.py`, `seal_compiler.py`, `cqur_runner.py`):** Any verb holding a `linear` parameter or executing `perform` must cross `seal(...)` with statically validated clauses over `{heat, bytes, band}` (`UNSEALED_BOUNDARY`, `INVALID_SEAL_PREDICATE`, `SEAL_REJECTED`).
 - **`H-05` Linear Resource Consumption (`bandpass_checker.py`):** At most one `linear` parameter per verb (`LINEAR_MULTI_PARAM`), which must enter as pipeline `source` (`LINEAR_UNCONSUMED`) and terminate on `seal` or `transform` (`LINEAR_DANGLING_BORROW`).
 
 ---
@@ -47,7 +47,7 @@ Cross-platform zero-copy SPSC ring buffer (`33,152` bytes, 64 power-of-two slots
 | **4. C23 <-> C23 SHM IPC** | 100,000 round-trips (cap + ref) | `155.54 ns` | `100 ns` | `200 ns` | **`200 ns`** | 6,429,256 ops/sec | **388.6x** |
 | **5. C23 <-> C23 SHM + Path** | 100,000 round-trips (+ root check) | `290.92 ns` | `200 ns` | `300 ns` | **`400 ns`** | 3,437,371 ops/sec | **207.8x** |
 
-**Preset B:** `preset:mcp` (`Examples.McpPipeline.v1` | `IR-SHA256: daa00cf32724f68f`)
+**Preset B:** `preset:mcp` (`Examples.McpPipeline.v1` | `IR-SHA256: 1835365c6e2e3de9`)
 
 | Transport Tier | Workload | Mean | `p50` | `p95` | `p99` | Throughput | Gain vs Live Stdio (`61.64 us`) |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -117,7 +117,7 @@ This section separates **verified session measurements** (exact timestamps, comm
 
 | Mode / Stack | Models Covered | Optimal Time (Est.) | Speed vs. Measured Session | Primary Bottleneck |
 | :--- | :--- | :---: | :---: | :--- |
-| **Two-Phase Plan/Execute IDE + Hopper Harness + Deterministic Gates** | Antigravity (Planner -> Fast Executor) | **~56 min** *(measured; ~22m active)* | **1.0x (Baseline)** | Human review pauses & C23 compile/CI wall time |
+| **Two-Phase Plan/Execute IDE + C-qUR Harness + Deterministic Gates** | Antigravity (Planner -> Fast Executor) | **~56 min** *(measured; ~22m active)* | **1.0x (Baseline)** | Human review pauses & C23 compile/CI wall time |
 | **Single-Model Agentic IDE / CLI (Unstructured Prompts)** | Claude Code (Opus/Sonnet), Codex CLI / GPT / o-series, Cursor / Windsurf, Gemini CLI | **1.5 - 3.0 hrs** *(est.)* | **2x - 3x slower** | Single-model latency on mechanical edits, ASCII/manifest drift, re-prompting constraints |
 | **Standard Web Chat UI (Optimal Copy-Paste Loop)** | Gemini Web, ChatGPT, Claude Web, Grok | **4 - 8 hrs** *(est.)* | **5x - 9x slower** | Human copy-paste friction, no direct compiler/test/CI loop, blind MSVC/Clang/ctypes debugging |
 | **Open-Weight Local / Self-Hosted IDE Agent** | DeepSeek-R1/V3, Qwen-Coder, Llama-4 | **2.5 - 6.0 hrs** *(est.)* | **3x - 6x slower** | Higher retry rate on multi-file C23/ctypes ABI edits |
@@ -130,7 +130,7 @@ NORMAL WEB CHAT (Gemini / ChatGPT / Claude -- ~5-7 hrs est.)
 SINGLE-MODEL AGENT IDE (Claude Code / Cursor / Codex / Gemini CLI -- ~2-3 hrs est.)
 [Heavy Model on All Steps 30%][Re-stating Constraints & Drift Fixes 30%][Build/Test/CI 20%][Docs 20%]
 
-THIS SESSION (Two-Phase Plan/Execute + Hopper Harness + Deterministic Gates -- 56m 14s measured)
+THIS SESSION (Two-Phase Plan/Execute + C-qUR Harness + Deterministic Gates -- 56m 14s measured)
 [Deep Plan 15%][Fast Batched Exec 25%][Live Compile/Test/CI 20%][Human Review Pauses 40%]
 ```
 

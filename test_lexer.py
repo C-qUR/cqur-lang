@@ -2,7 +2,7 @@ import unittest
 from lexer import LexerError, tokenize
 
 SAMPLE = """
-spec "C-qUR.Hopper.Core.v1"
+spec "C-qUR.Core.v1"
 
 membrane FileAudit {
     allow band 0..1;
@@ -23,7 +23,7 @@ verb inspect(chunk: linear SourceChunk) -> Sealed<u32> @band(1) @uses(FileAudit,
 }
 """
 
-class TestHopperLexer(unittest.TestCase):
+class TestCqurLexer(unittest.TestCase):
     def test_01_tokenizes_all_core_primitives(self):
         toks = tokenize(SAMPLE)
         kws = [t.value for t in toks if t.kind == "KW"]

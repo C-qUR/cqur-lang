@@ -5,16 +5,16 @@ from c23_emitter import emit_c23
 from lexer import tokenize
 from parser import Parser
 
-class TestHopperEndToEnd(unittest.TestCase):
+class TestCqurEndToEnd(unittest.TestCase):
     def test_01_emits_c23_with_sha256_and_root_check(self):
         ir = verify_and_lower(Parser(tokenize(Path("hello.cqur").read_text(encoding="utf-8"))).parse_program())
         c = emit_c23(ir)
-        self.assertIn("hopper_sha256_hex", c)
-        self.assertIn("hopper_within_root", c)
+        self.assertIn("cqur_sha256_hex", c)
+        self.assertIn("cqur_within_root", c)
 
     def test_02_cli_explain(self):
         r = subprocess.run(["python", "cqurc.py", "hello.cqur", "--explain"], capture_output=True, text=True, check=True)
-        self.assertIn("Spec:      C-qUR.Hopper.Hello.v2", r.stdout)
+        self.assertIn("Spec:      C-qUR.Core.Hello.v2", r.stdout)
 
     def test_03_rejects_intake_denied_band(self):
         bad = 'spec "Bad"\nmembrane M { allow band 2..3; deny band 0..1; }\natom A { b: Slice<u8,1..64>, band: Band<0>, }\nintake I(p: Arg<1>) -> A @uses(M)'

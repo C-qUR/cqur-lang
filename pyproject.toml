@@ -13,14 +13,13 @@ authors = [{name = "C-qUR"}]
 
 [project.scripts]
 cqurc = "cqurc:main"
-hopperc = "cqurc:main"
 cqur-replay = "merkle_ledger:main"
 
 [tool.setuptools]
 py-modules = [
     "ast_nodes", "attenuate", "auto_guard", "bench_runner", "demo_report", "bandpass_checker", "blood_emitter",
-    "c23_emitter", "c23_runtime", "cqurc", "hopper_runner",
-    "hopperc", "lexer", "mcp_bridge", "mcp_proxy", "merkle_ledger", "multilane_shm", "parser", "policy_core",
+    "c23_emitter", "c23_runtime", "cqurc", "cqur_runner",
+    "lexer", "mcp_bridge", "mcp_proxy", "merkle_ledger", "multilane_shm", "parser", "policy_core",
     "redteam", "seal_compiler", "shm_ipc", "sterilize_gate", "tokens", "verify"
 ]
 

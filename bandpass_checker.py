@@ -2,7 +2,7 @@ import hashlib
 import json
 from dataclasses import asdict
 from typing import Any, Dict, List
-from ast_nodes import EffectDecl, HopperProgram, MembraneDecl, Span
+from ast_nodes import EffectDecl, CqurProgram, MembraneDecl, Span
 from seal_compiler import compile_seal_predicate
 
 class InvariantError(Exception):
@@ -20,7 +20,7 @@ def _membrane_permits(mem: MembraneDecl, band: int) -> bool:
             allowed = True
     return allowed
 
-def verify_and_lower(prog: HopperProgram) -> Dict[str, Any]:
+def verify_and_lower(prog: CqurProgram) -> Dict[str, Any]:
     membranes: Dict[str, MembraneDecl] = {}
     for m in prog.membranes:
         if m.name in membranes:

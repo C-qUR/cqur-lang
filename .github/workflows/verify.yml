@@ -1,4 +1,4 @@
-name: Verify Hopper Compiler
+name: Verify C-qUR Compiler
 on: [push, pull_request]
 jobs:
   verify:

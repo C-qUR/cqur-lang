@@ -1,7 +1,7 @@
 import json, subprocess, sys, tempfile, unittest
 from pathlib import Path
 OUTSIDE_PATH = r'C:\Windows\System32\drivers\etc\hosts' if sys.platform == 'win32' else '/etc/passwd'
-from hopper_runner import verify_audit_log
+from cqur_runner import verify_audit_log
 
 MOCK_BLENDER_SERVER = """import json, sys
 for line in sys.stdin:

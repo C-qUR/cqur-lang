@@ -26,7 +26,7 @@ class TestVerbComposition(unittest.TestCase):
         verb run(a: linear A) -> Sealed @band(1) @uses(M) { a |> norm |> seal(heat <= 95) }
         """
         c_out = emit_c23(verify_and_lower(Parser(tokenize(ok)).parse_program()))
-        self.assertIn("hopper_sealed_t sub = hopper_verb_norm(a); state.heat = hopper_sat_add_u32(state.heat, sub.heat);", c_out)
+        self.assertIn("cqur_sealed_t sub = cqur_verb_norm(a); state.heat = cqur_sat_add_u32(state.heat, sub.heat);", c_out)
 
 if __name__ == "__main__":
     unittest.main()

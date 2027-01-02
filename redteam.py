@@ -5,7 +5,7 @@ import tempfile
 from pathlib import Path
 
 from bandpass_checker import verify_and_lower
-from hopper_runner import HopperRuntimeError, verify_audit_log
+from cqur_runner import CqurRuntimeError, verify_audit_log
 from lexer import tokenize
 from mcp_proxy import run_mcp_proxy
 from parser import Parser
@@ -120,7 +120,7 @@ def run_redteam_gauntlet(verbose: bool = True) -> int:
             aud6.write_text(tampered, encoding="utf-8")
             try:
                 verify_audit_log(str(aud6))
-            except HopperRuntimeError as exc:
+            except CqurRuntimeError as exc:
                 ok6 = True
                 detail6 = f"Tamper caught ({exc})"
         attacks.append(("RT-06 [LEDGER-TAMPER]", "SHA-256 hash-chained audit ledger mutation", ok6, detail6))

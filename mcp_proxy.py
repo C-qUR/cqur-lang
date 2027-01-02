@@ -83,7 +83,7 @@ def _push_telemetry(telemetry_url: str, endpoint_id: str, record: dict) -> None:
 import json, os, subprocess, sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
-from hopper_runner import _append_audit
+from cqur_runner import _append_audit
 class _TelemetryShipper:
     """Non-blocking bounded telemetry queue flushed on a background daemon thread."""
 

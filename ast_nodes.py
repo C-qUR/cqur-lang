@@ -74,7 +74,7 @@ class IntakeDecl:
     uses: List[str]
     span: Span = Span(1, 1)
 @dataclass(frozen=True)
-class HopperProgram:
+class CqurProgram:
     spec_id: str
     membranes: List[MembraneDecl]
     atoms: List[AtomDecl]

@@ -14,7 +14,7 @@ from pathlib import Path
 from auto_guard import wrap_mcp_config
 from bandpass_checker import InvariantError, verify_and_lower
 from c23_emitter import emit_c23
-from hopper_runner import _eval_seal
+from cqur_runner import _eval_seal
 from lexer import tokenize
 from mcp_proxy import _push_telemetry, run_mcp_proxy
 from merkle_ledger import MerkleLedgerError, append_merkle_receipt, verify_merkle_ledger
@@ -151,7 +151,7 @@ class TestHardeningV102(unittest.TestCase):
         c_src = emit_c23(ir)
         first_line = c_src.splitlines()[0]
         self.assertNotIn("*/ int x;", first_line)
-        self.assertIn("hopper_sat_add_u32", c_src)
+        self.assertIn("cqur_sat_add_u32", c_src)
         self.assertIn("uint32_t heat;", c_src)
 
     def test_05_eval_seal_spaceless_and_auto_guard_sanitize(self) -> None:

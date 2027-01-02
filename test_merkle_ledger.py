@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 from bandpass_checker import verify_and_lower
-from hopper_runner import run_governed_pipeline, verify_audit_log
+from cqur_runner import run_governed_pipeline, verify_audit_log
 from lexer import tokenize
 from mcp_proxy import run_mcp_proxy
 from merkle_ledger import (

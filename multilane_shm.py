@@ -1,4 +1,4 @@
-"""Milestone 2: K=4 Non-Bleeding Multi-Lane SHM Matrix & HopperGate Fulcrum.
+"""Milestone 2: K=4 Non-Bleeding Multi-Lane SHM Matrix & CqurGate Fulcrum.
 
 Provides four disjoint, independent OS shared-memory SPSC ring mappings:
   - Lane 0 (Explore): untrusted intake, band ceiling 0
@@ -7,7 +7,7 @@ Provides four disjoint, independent OS shared-memory SPSC ring mappings:
   - Lane 3 (Actuate): external side-effect dispatch, band ceiling 3
 
 Zero mutable state is shared between lanes. All cross-lane transfers must pass
-through HopperGateFulcrum, enforcing DAG topology (0 -> 1 -> 2 -> 3),
+through CqurGateFulcrum, enforcing DAG topology (0 -> 1 -> 2 -> 3),
 information-flow non-interference (taint latch containment), H-04 seal heat
 limits, and H-05 linear token consumption.
 """
@@ -52,7 +52,7 @@ LANE_MAX_BANDS: Dict[int, int] = {
     LANE_ACTUATE: 3,
 }
 
-# Strict forward-only DAG edges mediated by HopperGateFulcrum.
+# Strict forward-only DAG edges mediated by CqurGateFulcrum.
 ALLOWED_FULCRUM_EDGES: Tuple[Tuple[int, int], ...] = (
     (LANE_EXPLORE, LANE_VERIFY),
     (LANE_VERIFY, LANE_COMPACT),
@@ -184,7 +184,7 @@ class IsolatedShmLane:
         )
 
 
-class HopperGateFulcrum:
+class CqurGateFulcrum:
     """Sole cross-lane mediator enforcing DAG topology, non-interference, and H-05."""
 
     def __init__(self, seal_max_heat: int = 60):
@@ -277,7 +277,7 @@ class HopperGateFulcrum:
 
 
 class MultiLaneShmMatrix:
-    """K=4 isolated SPSC SHM matrix mediated by HopperGateFulcrum."""
+    """K=4 isolated SPSC SHM matrix mediated by CqurGateFulcrum."""
 
     def __init__(
         self,
@@ -289,7 +289,7 @@ class MultiLaneShmMatrix:
         self.base_ir = base_ir
         self.work_dir = Path(work_dir) if work_dir else None
         self.use_c23_monitors = use_c23_monitors
-        self.fulcrum = HopperGateFulcrum(seal_max_heat=seal_max_heat)
+        self.fulcrum = CqurGateFulcrum(seal_max_heat=seal_max_heat)
         self.lanes: List[IsolatedShmLane] = []
 
     def start(self) -> "MultiLaneShmMatrix":

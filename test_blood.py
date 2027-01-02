@@ -9,7 +9,7 @@ class TestBloodEmitter(unittest.TestCase):
             self.assertIn("EMITTED_BLOOD:", res.stdout)
             text = out_b.read_text(encoding="utf-8")
             self.assertIn("linear struct SourceChunk {", text)
-            self.assertIn('extern "mcp:git-hopper" effect GitInspect', text)
+            self.assertIn('extern "mcp:git-cqur" effect GitInspect', text)
             self.assertIn("/ {GitInspect}", text)
             self.assertIn("perform GitInspect.git_status();", text)
             self.assertIn("assert(", text)

@@ -10,7 +10,7 @@ class TestGovernanceExamples(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=".") as td:
             tdp = Path(td)
             good_in = tdp / "valid_input.txt"
-            good_in.write_bytes(b"verified hopper intake payload")
+            good_in.write_bytes(b"verified cqur intake payload")
             for ex in examples:
                 c_out = tdp / f"{ex.stem}.c"
                 subprocess.run([sys.executable, "cqurc.py", str(ex), "--emit-c", str(c_out)], check=True, stdout=subprocess.DEVNULL)

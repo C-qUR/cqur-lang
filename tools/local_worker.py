@@ -297,7 +297,7 @@ def audit_file_chunks(
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    ap = argparse.ArgumentParser(description="HopperGate local-first LLM worker helper")
+    ap = argparse.ArgumentParser(description="C-qUR local-first LLM worker helper")
     ap.add_argument("--probe", action="store_true", help="Detect active loopback local LLM endpoint")
     ap.add_argument("--file", dest="file_path", default=None, help="Root-confined file path to chunk and audit")
     ap.add_argument("--prompt", default="Audit strictly under H-01..H-05.", help="Instruction or direct prompt")

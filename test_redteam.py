@@ -1,6 +1,6 @@
 import json, subprocess, sys, tempfile, unittest
 from pathlib import Path
-from hopper_runner import verify_audit_log
+from cqur_runner import verify_audit_log
 
 REPO_ROOT = Path(__file__).resolve().parent
 OUTSIDE_PATH = r'C:\Windows\System32\cmd.exe' if sys.platform == 'win32' else '/etc/passwd'

@@ -4,7 +4,7 @@ from lexer import tokenize
 from parser import Parser
 
 BASE_HEADER = """
-spec "C-qUR.Hopper.Core.v1"
+spec "C-qUR.Core.v1"
 
 membrane SafeRead {
     allow band 0..1;
@@ -28,7 +28,7 @@ effect NetWrite @band(3) @refractory(1) {
 def compile_src(body: str):
     return verify_and_lower(Parser(tokenize(BASE_HEADER + body)).parse_program())
 
-class TestHopperInvariants(unittest.TestCase):
+class TestCqurInvariants(unittest.TestCase):
     def test_01_valid_program_lowers_to_deterministic_ir(self):
         ir1 = compile_src("""
         verb audit(c: linear Chunk) -> Sealed @band(1) @uses(SafeRead, DiskRead) {

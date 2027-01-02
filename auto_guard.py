@@ -121,7 +121,7 @@ def wrap_mcp_config(config_path: Path, repo_dir: Path, audit_dir: Optional[Path]
         if not isinstance(cfg, dict) or "command" not in cfg:
             continue
         cmd_str = str(cfg["command"])
-        if "cqurc" in cmd_str.lower() or "hopperc" in cmd_str.lower():
+        if "cqurc" in cmd_str.lower():
             continue
         orig_args = [str(a) for a in cfg.get("args", [])]
         full_child = (
@@ -160,7 +160,7 @@ def inspect_mcp_status(configs: Optional[List[Path]] = None) -> Dict[str, Any]:
         protected, unprotected = [], []
         for name, cfg in servers.items():
             cmd_str = str(cfg.get("command", "")) if isinstance(cfg, dict) else ""
-            if "cqurc" in cmd_str.lower() or "hopperc" in cmd_str.lower():
+            if "cqurc" in cmd_str.lower():
                 protected.append(name)
             else:
                 unprotected.append(name)

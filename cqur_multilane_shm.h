@@ -2,7 +2,7 @@
  *
  * Each lane owns a disjoint, page-aligned OS shared-memory mapping with zero
  * shared mutable cache lines or ring indices. All cross-lane transfers are
- * mediated externally by a HopperGate fulcrum consuming linear tokens.
+ * mediated externally by a CqurGate fulcrum consuming linear tokens.
  */
 #ifndef CQUR_MULTILANE_SHM_H
 #define CQUR_MULTILANE_SHM_H

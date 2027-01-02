@@ -19,19 +19,19 @@ class TestMcpBridge(unittest.TestCase):
             res = subprocess.run([sys.executable, "cqurc.py", "hello.cqur", "--emit-mcp", str(bridge_py)], capture_output=True, text=True, check=True)
             self.assertIn("EMITTED_MCP:", res.stdout)
 
-            spec = importlib.util.spec_from_file_location("hopper_bridge_test", bridge_py)
+            spec = importlib.util.spec_from_file_location("cqur_bridge_test", bridge_py)
             mod = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(mod)
 
             client = mod.GitInspectClient([sys.executable, str(srv_py)])
             reply = client.git_status()
             self.assertEqual(reply["result"]["echo"]["name"], "git_status")
-            self.assertEqual(reply["result"]["echo"]["_hopper_band"], 0)
-            self.assertEqual(reply["result"]["echo"]["_hopper_ir"], mod.IR_SHA256)
+            self.assertEqual(reply["result"]["echo"]["_cqur_band"], 0)
+            self.assertEqual(reply["result"]["echo"]["_cqur_ir"], mod.IR_SHA256)
 
             for _ in range(mod.GitInspectClient.REFRACTORY_LIMIT - 1):
                 client.git_status()
-            with self.assertRaises(mod.HopperBridgeError):
+            with self.assertRaises(mod.CqurBridgeError):
                 client.git_status()
 
     def test_02_persistent_refractory_and_tamper_evident_audit_log(self):
@@ -41,7 +41,7 @@ class TestMcpBridge(unittest.TestCase):
             state_f, audit_f = tdp / "state.json", tdp / "audit.jsonl"
             srv_py.write_text(MOCK_SERVER, encoding="utf-8")
             subprocess.run([sys.executable, "cqurc.py", "hello.cqur", "--emit-mcp", str(bridge_py)], check=True, stdout=subprocess.DEVNULL)
-            spec = importlib.util.spec_from_file_location("hopper_bridge_persist", bridge_py)
+            spec = importlib.util.spec_from_file_location("cqur_bridge_persist", bridge_py)
             mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
 
             for _ in range(mod.GitInspectClient.REFRACTORY_LIMIT):
@@ -49,12 +49,12 @@ class TestMcpBridge(unittest.TestCase):
                 c.git_status()
 
             c_next = mod.GitInspectClient([sys.executable, str(srv_py)], state_path=str(state_f), audit_path=str(audit_f))
-            with self.assertRaises(mod.HopperBridgeError):
+            with self.assertRaises(mod.CqurBridgeError):
                 c_next.git_status()
 
             self.assertEqual(mod.verify_audit_log(str(audit_f)), mod.GitInspectClient.REFRACTORY_LIMIT)
             audit_f.write_text(audit_f.read_text(encoding="utf-8").replace("git_status", "rm_rf"), encoding="utf-8")
-            with self.assertRaises(mod.HopperBridgeError):
+            with self.assertRaises(mod.CqurBridgeError):
                 mod.verify_audit_log(str(audit_f))
 
 if __name__ == "__main__":
