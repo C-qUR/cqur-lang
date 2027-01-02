@@ -1,6 +1,6 @@
 [![PyPI](https://shields.io)](https://pypi.org) [![Verify](https://github.com)](https://github.com)
 
-# C-qUR Language (`cqur-lang` v1.0.2)
+# C-qUR Language (`cqur-lang` v1.0.3)
 
 **Deterministic, capability-bounded governance compiler, sub-microsecond lock-free SHM IPC monitor, and offline Merkle-replay MCP proxy firewall for AI agents.**
 
@@ -78,7 +78,7 @@ Run `cqurc --bench` or `cqurc --bench-shm` on any machine to reproduce these tie
 * [WHITEPAPER.md](WHITEPAPER.md) -- **Bounded Latent Autonomy** (Whitepaper v1.2, architecture, SHM ABI, Merkle ledger, empirical `p99` tables, security boundaries, worked trace).
 * [SPEC.md](SPEC.md) -- Formal EBNF grammar, `H-00`..`H-05` invariant axioms, `C-qUR-IR.v0.1` schema, SHM binary ABI, and `C-qUR-Merkle.v1` ledger spec.
 * [BENCHMARKS.md](BENCHMARKS.md) -- Multi-preset `p50`/`p95`/`p99` benchmarks, hostile SHM fuzzing matrix, and self-hosted closed-loop velocity scorecard.
-* [CITATION.cff](CITATION.cff) -- Academic/technical citation metadata (`cqur-lang` v1.0.2).
+* [CITATION.cff](CITATION.cff) -- Academic/technical citation metadata (`cqur-lang` v1.0.3).
 * Native self-hosting clean-room gate: `cqurc --sterilize` and `cqurc --install-hooks` (`examples/repo_sanitize.cqur`).
 
 ## License

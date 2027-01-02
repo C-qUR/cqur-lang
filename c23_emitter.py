@@ -18,7 +18,7 @@ def _c_comment_safe(s: str) -> str:
     return s.replace("*/", "* /").replace("\n", " ").replace("\r", " ")
 
 def emit_c23(ir: Dict[str, Any]) -> str:
-    lines: List[str] = [f"/* cqurc v1.0.2 | Spec: {_c_comment_safe(ir['spec_id'])} | IR-SHA256: {ir['ir_sha256']} */", C23_PRELUDE]
+    lines: List[str] = [f"/* cqurc v1.0.3 | Spec: {_c_comment_safe(ir['spec_id'])} | IR-SHA256: {ir['ir_sha256']} */", C23_PRELUDE]
     for atom in ir["atoms"]:
         cn = f"hopper_{atom['name']}_t"
         lines.append("typedef struct {")
@@ -31,11 +31,16 @@ def emit_c23(ir: Dict[str, Any]) -> str:
     for inc in ir.get("intakes", []):
         cn = f"hopper_{inc['target_atom']}_t"
         roots = inc.get("root_paths", [])
-        rcheck = " || ".join(f'hopper_within_root(path, "{_c_escape(r)}")' for r in roots) if roots else "true"
+        if roots:
+            rlist = ", ".join(f'"{_c_escape(r)}"' for r in roots)
+            open_stmt = f"    static const char* const roots[] = {{ {rlist} }}; FILE* fp = hopper_open_confined(path, roots, {len(roots)}u);"
+        else:
+            open_stmt = "    FILE* fp = hopper_open_confined(path, NULL, 0u);"
         lines.extend([
             f"static bool hopper_intake_{inc['name']}(const char* path, uint8_t* arena, {cn}* out) {{",
-            f"    if (!path || !out || !({rcheck})) return false;",
-            "    FILE* fp = fopen(path, \"rb\"); if (!fp) return false;",
+            "    if (!path || !out) return false;",
+            open_stmt,
+            "    if (!fp) return false;",
             f"    size_t n = fread(arena, 1, {inc['max_bytes']}u + 1u, fp); fclose(fp);",
             f"    if (n < {inc['min_bytes']}u || n > {inc['max_bytes']}u) return false;",
             f"    out->ptr = arena; out->len = (uint32_t)n; out->band = {inc['band']}u;",

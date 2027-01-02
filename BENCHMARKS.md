@@ -10,7 +10,9 @@ All measurements below are reproducible locally via `cqurc --bench`, `cqurc --be
 | :--- | :--- | :--- | :--- |
 | **1. Compiler & Static Verifier** | 1,000 full `.cqur` lex, parse, & `H-01`..`H-05` lowering | **254.24 us** / compile | **3,933 compiles/sec** |
 | **2. Live MCP Stdio Proxy** | 1,000 JSON-RPC `tools/call` calls (`--guard-mcp`) | **62.35 - 66.56 us** / call (ref baseline: `47.15 us`) | **15,024 - 16,038 calls/sec** |
-| **3. Native C23 Binary (`/O2`)** | 1,000,000 native C23 membrane checks (`--emit-c`) | **225.26 ns** / op (ref floor: `232.58 ns`) | **4,400,000 ops/sec** |
+| **3. Native C23 Binary (`/O2`)** | 1,000,000 lexical checks (v1.0.0 floor) / 10,000 kernel-resolved checks (v1.0.3 NTFS) | **225.26 ns** (lexical) / **~55 us** (NTFS handle) | **4.4M ops/s** (lexical) |
+
+> **v1.0.2/v1.0.3 Security-vs-Latency Note:** Pure SHM policy mediation stays sub-microsecond (`143 - 156 ns` C23<->C23, `865 - 964 ns` Python<->C23). Standalone C23 file intake (`hopper_open_confined`) and `hopper_within_root` now invoke real OS kernel symlink/junction resolution (`GetFinalPathNameByHandleA` on Windows NTFS / `open(O_NOFOLLOW)` + `realpath` on POSIX), which intentionally trades lexical speed (`225 ns`) for kernel-verified confinement (`~55 us` on NTFS) and TOCTOU elimination.
 
 ---
 

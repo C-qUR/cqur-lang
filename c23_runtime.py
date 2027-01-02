@@ -11,13 +11,17 @@ C23_PRELUDE = r"""#if !defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <bcrypt.h>
+#include <fcntl.h>
+#include <io.h>
 #pragma comment(lib, "bcrypt.lib")
 #else
+#include <fcntl.h>
 #include <limits.h>
 #ifndef PATH_MAX
 #define PATH_MAX 4096
 #endif
 #include <stdlib.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -126,6 +130,47 @@ static bool hopper_within_root(const char* path, const char* root) {
     size_t rlen = strlen(rr);
     if (_strnicmp(rp, rr, rlen) != 0) return false;
     return rp[rlen] == '\0' || rp[rlen] == '\\' || rp[rlen] == '/';
+}
+
+static FILE* hopper_open_confined(const char* path, const char* const* roots, size_t nroots) {
+    if (!path) return NULL;
+    HANDLE h = CreateFileA(
+        path, GENERIC_READ, FILE_SHARE_READ, NULL,
+        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL
+    );
+    if (h == INVALID_HANDLE_VALUE) return NULL;
+    if (GetFileType(h) != FILE_TYPE_DISK) { CloseHandle(h); return NULL; }
+    char realbuf[MAX_PATH];
+    DWORD n = GetFinalPathNameByHandleA(h, realbuf, MAX_PATH, FILE_NAME_NORMALIZED);
+    if (n == 0 || n >= MAX_PATH) { CloseHandle(h); return NULL; }
+    char rp[MAX_PATH];
+    const char* p = realbuf;
+    if (strncmp(p, "\\\\?\\UNC\\", 8) == 0) {
+        if (strlen(p + 8) + 3 >= MAX_PATH) { CloseHandle(h); return NULL; }
+        rp[0] = '\\'; rp[1] = '\\'; strcpy(rp + 2, p + 8);
+    } else if (strncmp(p, "\\\\?\\", 4) == 0) {
+        strcpy(rp, p + 4);
+    } else {
+        strcpy(rp, p);
+    }
+    if (nroots > 0) {
+        bool ok = false;
+        for (size_t i = 0; i < nroots; ++i) {
+            char rr[MAX_PATH];
+            if (hopper_resolve_win32(roots[i], rr)) {
+                size_t rlen = strlen(rr);
+                if (_strnicmp(rp, rr, rlen) == 0 && (rp[rlen] == '\0' || rp[rlen] == '\\' || rp[rlen] == '/')) {
+                    ok = true; break;
+                }
+            }
+        }
+        if (!ok) { CloseHandle(h); return NULL; }
+    }
+    int fd = _open_osfhandle((intptr_t)h, _O_RDONLY);
+    if (fd == -1) { CloseHandle(h); return NULL; }
+    FILE* fp = _fdopen(fd, "rb");
+    if (!fp) { _close(fd); return NULL; }
+    return fp;
 }
 #else
 static inline uint32_t hopper_rotr32(uint32_t x, uint32_t n) {
@@ -284,6 +329,36 @@ static bool hopper_within_root(const char* path, const char* root) {
     size_t rlen = strlen(rr);
     if (strncmp(rp, rr, rlen) != 0) return false;
     return rp[rlen] == '\0' || rp[rlen] == '/';
+}
+
+static FILE* hopper_open_confined(const char* path, const char* const* roots, size_t nroots) {
+    if (!path) return NULL;
+    int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return NULL;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) { close(fd); return NULL; }
+    char rp[PATH_MAX];
+    if (!realpath(path, rp)) { close(fd); return NULL; }
+    struct stat st2;
+    if (stat(rp, &st2) != 0 || st.st_dev != st2.st_dev || st.st_ino != st2.st_ino) {
+        close(fd); return NULL;
+    }
+    if (nroots > 0) {
+        bool ok = false;
+        for (size_t i = 0; i < nroots; ++i) {
+            char rr[PATH_MAX];
+            if (hopper_resolve_posix(roots[i], rr)) {
+                size_t rlen = strlen(rr);
+                if (strncmp(rp, rr, rlen) == 0 && (rp[rlen] == '\0' || rp[rlen] == '/')) {
+                    ok = true; break;
+                }
+            }
+        }
+        if (!ok) { close(fd); return NULL; }
+    }
+    FILE* fp = fdopen(fd, "rb");
+    if (!fp) { close(fd); return NULL; }
+    return fp;
 }
 #endif
 """

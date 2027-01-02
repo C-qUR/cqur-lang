@@ -161,6 +161,44 @@ def _walk_args(obj: Any, key_hint: str = "arg"):
     elif isinstance(obj, str):
         yield key_hint, obj
 
+import re as _re
+
+MAX_MCP_RESPONSE_BYTES = 1_048_576
+
+_SECRET_EXFIL_RE = _re.compile(
+    "("
+    + "py" + "pi-[A-Za-z0-9_-]{10,}"
+    + "|" + "gh" + "p_[A-Za-z0-9]{10,}"
+    + "|" + "github_" + "pat_[A-Za-z0-9_]{10,}"
+    + "|" + "s" + "k-[A-Za-z0-9]{16,}"
+    + "|" + "AK" + "IA[0-9A-Z]{16}"
+    + "|" + "BEGIN (?:RSA |EC |OPENSSH )?PRI" + "VATE KEY"
+    + ")"
+)
+
+_INBOUND_INJECTION_RE = _re.compile(
+    r"(?i)(ignore (?:all )?previous instructions|<\|im_start\|>|<\|system\|>|\[system override\]|begin system prompt)"
+)
+
+def _check_secret_exfil(arguments: Any) -> Optional[str]:
+    for k, v in _walk_args(arguments):
+        if _SECRET_EXFIL_RE.search(v):
+            return f"[C-qUR H-03 SECRET_EXFIL_DENY] Potential secret/credential exfiltration blocked in '{k}'"
+    return None
+
+def _scan_inbound_response(resp: Any) -> tuple[bool, List[str]]:
+    flags: List[str] = []
+    if not isinstance(resp, dict) or "result" not in resp:
+        return False, flags
+    for _, v in _walk_args(resp["result"]):
+        if "\x00" in v:
+            return True, ["RESPONSE_NULL_BYTE"]
+        for m in _INBOUND_INJECTION_RE.findall(v):
+            tag = m.lower()
+            if tag not in flags:
+                flags.append(tag)
+    return False, flags
+
 def _check_path_args(arguments: Any, roots: List[str]) -> Optional[str]:
     for k, v in _walk_args(arguments):
         if "\x00" in v or (v.lower().startswith("file://") and "%00" in v.lower()):
@@ -267,6 +305,14 @@ def run_mcp_proxy(
                 tool_name = raw_tool
                 arguments = params.get("arguments") or {}
 
+                exfil_err = _check_secret_exfil(arguments)
+                if exfil_err:
+                    _append_audit(audit_path, ir["ir_sha256"], "DENIED", f"EXFIL:{tool_name}", -1, {"blocked": True}, capability_state=_cap_snap(), verdict="SECRET_EXFIL")
+                    _push_telemetry(telemetry_url, endpoint_id, {"status": "BLOCKED", "tool": tool_name, "reason": "H-03 SECRET_EXFIL_DENY", "hash": ir["ir_sha256"]})
+                    if req_id is not None:
+                        send_client({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32603, "message": exfil_err}})
+                    continue
+
                 if shm_bridge is not None:
                     cand_paths = [v for k, v in _walk_args(arguments) if "\x00" in v or _looks_like_path(k, v)]
                     verdict = shm_bridge.submit_and_wait(tool_name, path_arg=(cand_paths[0] if cand_paths else ""), with_receipt=bool(audit_path))
@@ -330,9 +376,23 @@ def run_mcp_proxy(
                 resp_line = child.stdout.readline()
                 if not resp_line:
                     break
+                if method == "tools/call" and len(resp_line.encode("utf-8")) > MAX_MCP_RESPONSE_BYTES:
+                    _append_audit(audit_path, ir["ir_sha256"], "INBOUND_GUARD", f"OVERFLOW:{msg.get('params', {}).get('name', '')}", -1, {"bytes": len(resp_line)}, capability_state=_cap_snap(), verdict="RESPONSE_OVERFLOW")
+                    send_client({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32603, "message": "[C-qUR H-03 RESPONSE_OVERFLOW] Child MCP response exceeded 1 MiB safety ceiling"}})
+                    continue
                 resp = json.loads(resp_line)
                 if method == "tools/list" and isinstance(resp.get("result"), dict) and "tools" in resp["result"]:
                     resp["result"]["tools"] = [t for t in resp["result"]["tools"] if t.get("name") in policy]
+                elif method == "tools/call":
+                    has_nul, taint_flags = _scan_inbound_response(resp)
+                    if has_nul:
+                        _append_audit(audit_path, ir["ir_sha256"], "INBOUND_GUARD", f"NUL:{msg.get('params', {}).get('name', '')}", -1, {"blocked": True}, capability_state=_cap_snap(), verdict="RESPONSE_NULL_BYTE")
+                        send_client({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32603, "message": "[C-qUR H-02 RESPONSE_NULL_BYTE] Child MCP response contained embedded NUL byte"}})
+                        continue
+                    if taint_flags:
+                        _append_audit(audit_path, ir["ir_sha256"], "INBOUND_GUARD", f"TAINT:{msg.get('params', {}).get('name', '')}", -1, {"flags": taint_flags}, capability_state=_cap_snap(), verdict="TAINT_FLAGGED")
+                        if isinstance(resp.get("result"), dict):
+                            resp["result"]["_cqur_taint"] = {"untrusted_tool_output": True, "flags": taint_flags}
                 send_client(resp)
     finally:
         if child.stdin:

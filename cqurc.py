@@ -17,7 +17,7 @@ from shm_ipc import emit_c23_shm_monitor, format_shm_benchmark, run_shm_benchmar
 from sterilize_gate import format_sterilize_report, install_git_hooks, run_sterilize_gate
 from verify import run_self_test
 
-VERSION = "1.0.2"
+VERSION = "1.0.3"
 REPO_DIR = Path(__file__).resolve().parent
 SHARED_DIR = Path(sys.prefix) / "share" / "cqur-lang"
 
@@ -55,6 +55,8 @@ def main() -> int:
     ap.add_argument("--verify-audit", metavar="AUDIT_JSONL", help="Verify Merkle-chained JSONL audit log integrity")
     ap.add_argument("--replay", metavar="LOG_OR_HASH", help="Offline Merkle ledger verification and pre-execution state replay")
     ap.add_argument("--receipt", metavar="RECEIPT_HASH", help="Optional receipt hash/prefix to reconstruct with --replay")
+    ap.add_argument("--expect-root", metavar="HASH_OR_FILE", help="Verify final Merkle root matches pinned hash or anchor file")
+    ap.add_argument("--anchor-out", metavar="PATH", help="Write verified final Merkle root anchor to PATH")
     ap.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output for --replay")
     ap.add_argument("--check", action="store_true", help="Verify H-01..H-05 invariants only")
     ap.add_argument("--self-test", action="store_true", help="Run built-in zero-trust deterministic self-verification suite")
@@ -120,7 +122,9 @@ def main() -> int:
 
     if args.verify_audit:
         try:
-            rep = verify_merkle_ledger(args.verify_audit)
+            rep = verify_merkle_ledger(args.verify_audit, expect_root=args.expect_root)
+            if args.anchor_out:
+                Path(args.anchor_out).write_bytes((rep["merkle_root"] + "\n").encode("ascii"))
             print(f"AUDIT_OK: {args.verify_audit} (entries={rep['entries']}, merkle_root={rep['merkle_root'][:16]})")
             return 0
         except (HopperRuntimeError, MerkleLedgerError) as exc:
@@ -135,7 +139,9 @@ def main() -> int:
             except (FileNotFoundError, LexerError, ParseError, InvariantError) as exc:
                 print(str(exc), file=sys.stderr); return 1
         try:
-            rep = replay_receipt(args.replay, receipt_hash=args.receipt, policy_ir=policy_ir)
+            rep = replay_receipt(args.replay, receipt_hash=args.receipt, policy_ir=policy_ir, expect_root=args.expect_root)
+            if args.anchor_out:
+                Path(args.anchor_out).write_bytes((rep["merkle_root"] + "\n").encode("ascii"))
         except MerkleLedgerError as exc:
             print(f"[C-qUR-REPLAY-ERR] {exc}", file=sys.stderr); return 2
         if args.as_json:

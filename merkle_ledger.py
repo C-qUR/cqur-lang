@@ -335,9 +335,18 @@ def append_merkle_receipt(
     return rec
 
 
+def _resolve_expected_root(expect_root: str) -> str:
+    p = Path(expect_root)
+    val = p.read_text(encoding="ascii").strip() if p.is_file() else expect_root.strip()
+    if not _is_hex_hash(val):
+        raise MerkleLedgerError(f"Invalid expected Merkle root anchor: {expect_root}")
+    return val.lower()
+
+
 def verify_merkle_ledger(
     audit_path: str,
     policy_ir: Optional[Dict[str, Any]] = None,
+    expect_root: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Verify full Merkle ledger integrity, state transitions, and optional policy lock.
 
@@ -500,6 +509,13 @@ def verify_merkle_ledger(
         else {"counts": {}, "heat": 0, "ir_sha256": "", "refractory_limits": {}, "roots": []}
     )
 
+    if expect_root is not None:
+        exp = _resolve_expected_root(expect_root)
+        if not prev_root.lower().startswith(exp):
+            raise MerkleLedgerError(
+                f"ANCHOR_MISMATCH: expected root prefix {exp}, got {prev_root}"
+            )
+
     return {
         "status": "MERKLE_OK",
         "ledger_path": str(ap),
@@ -547,6 +563,7 @@ def replay_receipt(
     receipt_hash: Optional[str] = None,
     policy_ir: Optional[Dict[str, Any]] = None,
     search_dirs: Optional[List[Path]] = None,
+    expect_root: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Deterministically verify ledger and reconstruct pre-execution capability state offline.
 
@@ -563,7 +580,7 @@ def replay_receipt(
     else:
         raise MerkleLedgerError(f"Target ledger or receipt hash not found: {target}")
 
-    verified = verify_merkle_ledger(str(ledger_path), policy_ir=policy_ir)
+    verified = verify_merkle_ledger(str(ledger_path), policy_ir=policy_ir, expect_root=expect_root)
     result: Dict[str, Any] = {
         "status": "REPLAY_OK",
         "ledger_path": str(ledger_path),
@@ -702,6 +719,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("target", help="Path to JSONL audit ledger OR receipt hash (prefix or 64-hex)")
     ap.add_argument("receipt", nargs="?", default=None, help="Optional receipt hash/prefix to inspect and prove")
     ap.add_argument("--policy", metavar="CQUR_FILE", help="Optional .cqur policy file to cross-verify IR-SHA256 & limits")
+    ap.add_argument("--expect-root", metavar="HASH_OR_FILE", help="Verify final Merkle root matches pinned hash or anchor file")
+    ap.add_argument("--anchor-out", metavar="PATH", help="Write verified final Merkle root anchor to PATH")
     ap.add_argument("--json", action="store_true", dest="as_json", help="Emit structured JSON output")
     args = ap.parse_args(argv)
 
@@ -715,10 +734,13 @@ def main(argv: Optional[List[str]] = None) -> int:
         policy_ir = verify_and_lower(Parser(tokenize(src)).parse_program())
 
     try:
-        report = replay_receipt(args.target, receipt_hash=args.receipt, policy_ir=policy_ir)
+        report = replay_receipt(args.target, receipt_hash=args.receipt, policy_ir=policy_ir, expect_root=args.expect_root)
     except MerkleLedgerError as exc:
         print(f"[C-qUR-REPLAY-ERR] {exc}", file=sys.stderr)
         return 2
+
+    if args.anchor_out:
+        Path(args.anchor_out).write_bytes((report["merkle_root"] + "\n").encode("ascii"))
 
     if args.as_json:
         print(json.dumps(report, indent=2, sort_keys=True))

@@ -2,7 +2,7 @@
 
 **Author:** C-qUR
 **Version:** 1.2 -- January 2027
-**Reference Implementation:** `cqur-lang` v1.0.2 (`hopper-secure-ai-suite` research suite)
+**Reference Implementation:** `cqur-lang` v1.0.3 (`hopper-secure-ai-suite` research suite)
 **Companion Documents:** [SPEC.md](SPEC.md) (formal EBNF, IR, ABI, and Merkle spec) | [BENCHMARKS.md](BENCHMARKS.md)
 **License:** MIT (open-source single-node core)
 
@@ -236,7 +236,7 @@ The offline verifier (`cqur-replay` console script, `cqur-replay.cmd`, and `cqur
 | **Track B: C23 <-> C23 SHM IPC** | 100,000 calls | **`142.95 ns`** | `100 ns` | `200 ns` | **`200 ns`** | **`6,995,502` /s** | **`431.2x`** |
 | **Track B: C23 <-> C23 SHM + Path** | 100,000 calls | **`284.26 ns`** | `200 ns` | `300 ns` | **`300 ns`** | **`3,517,919` /s** | **`216.8x`** |
 
-Native C23 cross-process mediation (`142.95`--`155.54 ns` capability/refractory; `284.26`--`290.92 ns` with canonical root resolution) matches or sits within `~60 ns` of the `232.58 ns` in-process C23 floor while preserving OS-level process isolation between host and monitor.
+Native C23 cross-process mediation (`142.95`--`155.54 ns` capability/refractory; `284.26`--`290.92 ns` with lexical root check) matches or sits within `~60 ns` of the `232.58 ns` lexical C23 floor while preserving OS-level process isolation between host and monitor. Starting in `v1.0.2`/`v1.0.3`, standalone C23 file intake (`hopper_open_confined`) and `hopper_within_root` perform real OS-kernel symlink/junction resolution (`CreateFileA` + `GetFinalPathNameByHandleA` on Windows NTFS; `open(O_NOFOLLOW)` + `realpath` + `dev/ino` verification on POSIX), intentionally incurring OS handle overhead (`~55 us` on NTFS) to eliminate symlink escapes and check-then-use TOCTOU races.
 
 ### 6.3 Track C Merkle Ledger & Offline Replay Performance (`N = 1,000`)
 
@@ -252,7 +252,7 @@ Verified 1,000-entry ascending `E_up` Merkle root checkpoint:
 
 | Verification Gate | Command / Artifact | Verified Outcome |
 | :--- | :--- | :--- |
-| Full Unit & E2E Test Suite | `python -m unittest discover -v -p "test_*.py"` | **63/63 executed passing** (64 discovered; 1 pre-existing skip in `test_stress.py` when `cl` is absent from bare `PATH`; `shm_ipc.py` resolves MSVC dynamically via `vswhere.exe`) |
+| Full Unit & E2E Test Suite | `python -W error::ResourceWarning -m unittest discover -v -p "test_*.py"` | **79/79 passing** (0 skips on Windows and Linux CI, 0 `ResourceWarning`s; includes `test_gauntlet_storm.py`, `test_hardening_v102.py`, and `test_l4_frontiers.py`) |
 | Zero-Trust Self-Verification | `cqurc.py --self-test` | **5/5 passing** (`INV-01` ASCII, `INV-02` IR hash, `INV-03` negative band rejection, `INV-04` C23/MCP/Blood emit, `INV-05` live proxy) |
 | Live Adversarial Red-Team Gauntlet | `cqurc.py --redteam` | **6/6 attacks defeated** (sibling-prefix root escape, NUL-byte truncation, zero-width Unicode homoglyph, duplicate JSON key smuggling, JSON-RPC batch smuggling, audit ledger tamper) |
 | Track B Live C23 SHM & Hostile Fuzz Suite | `test_shm_ipc.py` | **8/8 passing** (ABI `33,152B` layout, exact FIPS 180-4 SHA-256 parity, H-01/H-02/H-03 enforcement, 209-call ring wraparound, `mcp_proxy` delegation, 6/6 hostile producer vectors: unterminated `tool_name[64]`/`path_arg[256]`, out-of-bounds `req_head`/`resp_tail`, startup & mid-session `ir_sha256` tampering, multi-preset `p99` reporting) |
