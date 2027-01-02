@@ -664,6 +664,56 @@ def format_replay_report(report: Dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def fold_ledger_checkpoint(
+    audit_path: str,
+    policy_ir: Optional[Dict[str, Any]] = None,
+    expect_root: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Fold a verified Merkle ledger into a compact high-SNR E_up checkpoint packet."""
+    verified = verify_merkle_ledger(audit_path, policy_ir=policy_ir, expect_root=expect_root)
+    verdict_counts: Dict[str, int] = {}
+    ir_set = set()
+    blocked_tools = set()
+    taint_events = 0
+    for rec in verified["records"]:
+        v = str(rec.get("verdict") or _default_verdict(str(rec.get("effect", "")), str(rec.get("tool", ""))))
+        verdict_counts[v] = verdict_counts.get(v, 0) + 1
+        if rec.get("ir_sha256"):
+            ir_set.add(str(rec["ir_sha256"]))
+        if v in ("TAINT_FLAGGED", "TAINT_LATCHED"):
+            taint_events += 1
+        if v in ("DENIED", "ROOT_ESCAPE", "REFRACTORY", "SECRET_EXFIL", "TAINT_LATCHED", "RESPONSE_NULL_BYTE", "RESPONSE_OVERFLOW"):
+            blocked_tools.add(str(rec.get("tool", "")))
+
+    body: Dict[str, Any] = {
+        "schema": "C-qUR-EupCheckpoint.v1",
+        "entries": verified["entries"],
+        "merkle_root": verified["merkle_root"],
+        "head_entry_sha256": verified["head_entry_sha256"],
+        "ir_sha256_set": sorted(ir_set),
+        "verdict_counts": dict(sorted(verdict_counts.items())),
+        "taint_events": taint_events,
+        "blocked_tools": sorted(blocked_tools),
+        "final_capability_state": verified["final_capability_state"],
+    }
+    body["checkpoint_sha256"] = hashlib.sha256(canonical_json(body).encode("ascii")).hexdigest()
+    return body
+
+
+def format_folded_checkpoint(cp: Dict[str, Any]) -> str:
+    """Format an E_up folded context checkpoint in strict 7-bit ASCII."""
+    return "\n".join([
+        "=== C-qUR E_up FOLDED CHECKPOINT (C-qUR-EupCheckpoint.v1) ===",
+        f"Entries:         {cp['entries']}",
+        f"Merkle Root:     {cp['merkle_root']}",
+        f"Checkpoint SHA:  {cp['checkpoint_sha256']}",
+        f"Verdicts:        {canonical_json(cp['verdict_counts'])}",
+        f"Taint Events:    {cp['taint_events']}",
+        f"Blocked Tools:   {canonical_json(cp['blocked_tools'])}",
+        f"Final Counts:    {canonical_json(cp['final_capability_state'].get('counts', {}))}",
+    ])
+
+
 def benchmark_merkle_ledger(n_entries: int = 1000) -> Dict[str, Any]:
     """Measure ascending E_up Merkle ledger append and offline cqur-replay verification."""
     import tempfile
@@ -721,6 +771,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--policy", metavar="CQUR_FILE", help="Optional .cqur policy file to cross-verify IR-SHA256 & limits")
     ap.add_argument("--expect-root", metavar="HASH_OR_FILE", help="Verify final Merkle root matches pinned hash or anchor file")
     ap.add_argument("--anchor-out", metavar="PATH", help="Write verified final Merkle root anchor to PATH")
+    ap.add_argument("--fold", action="store_true", help="Emit a compact high-SNR E_up checkpoint packet")
     ap.add_argument("--json", action="store_true", dest="as_json", help="Emit structured JSON output")
     args = ap.parse_args(argv)
 
@@ -734,6 +785,15 @@ def main(argv: Optional[List[str]] = None) -> int:
         policy_ir = verify_and_lower(Parser(tokenize(src)).parse_program())
 
     try:
+        if args.fold:
+            cp = fold_ledger_checkpoint(args.target, policy_ir=policy_ir, expect_root=args.expect_root)
+            if args.anchor_out:
+                Path(args.anchor_out).write_bytes((cp["merkle_root"] + "\n").encode("ascii"))
+            if args.as_json:
+                print(json.dumps(cp, indent=2, sort_keys=True))
+            else:
+                print(format_folded_checkpoint(cp))
+            return 0
         report = replay_receipt(args.target, receipt_hash=args.receipt, policy_ir=policy_ir, expect_root=args.expect_root)
     except MerkleLedgerError as exc:
         print(f"[C-qUR-REPLAY-ERR] {exc}", file=sys.stderr)

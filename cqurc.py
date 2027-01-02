@@ -1,5 +1,6 @@
 import argparse, json, shlex, sys
 from pathlib import Path
+from attenuate import AttenuationError, attenuate_ir, verify_attenuation_lineage
 from auto_guard import DEFAULT_POLICY, default_client_configs, inspect_mcp_status, restore_mcp_config, wrap_mcp_config, write_starter_policy
 from bandpass_checker import InvariantError, verify_and_lower
 from bench_runner import run_benchmark
@@ -10,14 +11,14 @@ from hopper_runner import HopperRuntimeError, run_governed_pipeline, verify_audi
 from lexer import LexerError, tokenize
 from mcp_bridge import emit_mcp_bridge
 from mcp_proxy import run_mcp_proxy
-from merkle_ledger import MerkleLedgerError, format_replay_report, replay_receipt, verify_merkle_ledger
+from merkle_ledger import MerkleLedgerError, fold_ledger_checkpoint, format_folded_checkpoint, format_replay_report, replay_receipt, verify_merkle_ledger
 from parser import ParseError, Parser
 from redteam import run_redteam_gauntlet
 from shm_ipc import emit_c23_shm_monitor, find_c23_toolchain, format_shm_benchmark, run_shm_benchmark
 from sterilize_gate import format_sterilize_report, install_git_hooks, run_sterilize_gate
 from verify import run_self_test
 
-VERSION = "1.0.4"
+VERSION = "1.1.0"
 REPO_DIR = Path(__file__).resolve().parent
 SHARED_DIR = Path(sys.prefix) / "share" / "cqur-lang"
 
@@ -57,6 +58,13 @@ def main() -> int:
     ap.add_argument("--config", metavar="MCP_JSON", help="Target specific MCP config JSON for --auto-guard / --restore-mcp")
     ap.add_argument("--verify-audit", metavar="AUDIT_JSONL", help="Verify Merkle-chained JSONL audit log integrity")
     ap.add_argument("--replay", metavar="LOG_OR_HASH", help="Offline Merkle ledger verification and pre-execution state replay")
+    ap.add_argument("--fold", action="store_true", help="Emit a compact high-SNR E_up checkpoint packet with --replay")
+    ap.add_argument("--attenuate", action="store_true", help="Derive a strictly attenuated child C-qUR-IR JSON policy")
+    ap.add_argument("--max-band", type=int, default=None, help="Maximum capability band for --attenuate")
+    ap.add_argument("--sub-root", action="append", default=None, metavar="PATH", help="Narrower root directory for --attenuate (repeatable)")
+    ap.add_argument("--max-refractory", type=int, default=None, help="Lower refractory cap for --attenuate")
+    ap.add_argument("--allow-tools", default=None, metavar="CSV", help="Comma-separated subset of tools for --attenuate")
+    ap.add_argument("--out", default=None, metavar="PATH", help="Optional output file for --attenuate")
     ap.add_argument("--receipt", metavar="RECEIPT_HASH", help="Optional receipt hash/prefix to reconstruct with --replay")
     ap.add_argument("--expect-root", metavar="HASH_OR_FILE", help="Verify final Merkle root matches pinned hash or anchor file")
     ap.add_argument("--anchor-out", metavar="PATH", help="Write verified final Merkle root anchor to PATH")
@@ -194,6 +202,15 @@ def main() -> int:
             except (FileNotFoundError, LexerError, ParseError, InvariantError) as exc:
                 print(str(exc), file=sys.stderr); return 1
         try:
+            if args.fold:
+                cp = fold_ledger_checkpoint(args.replay, policy_ir=policy_ir, expect_root=args.expect_root)
+                if args.anchor_out:
+                    Path(args.anchor_out).write_bytes((cp["merkle_root"] + "\n").encode("ascii"))
+                if args.as_json:
+                    print(json.dumps(cp, indent=2, sort_keys=True))
+                else:
+                    print(format_folded_checkpoint(cp))
+                return 0
             rep = replay_receipt(args.replay, receipt_hash=args.receipt, policy_ir=policy_ir, expect_root=args.expect_root)
             if args.anchor_out:
                 Path(args.anchor_out).write_bytes((rep["merkle_root"] + "\n").encode("ascii"))
@@ -270,6 +287,28 @@ def main() -> int:
     except (LexerError, ParseError, InvariantError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
+
+    if args.attenuate:
+        try:
+            tools_list = [t.strip() for t in args.allow_tools.split(",") if t.strip()] if args.allow_tools else None
+            child_ir = attenuate_ir(
+                ir,
+                max_band=args.max_band,
+                sub_roots=args.sub_root,
+                max_refractory=args.max_refractory,
+                allow_tools=tools_list,
+            )
+            verify_attenuation_lineage(ir, child_ir)
+            rendered = json.dumps(child_ir, indent=2, sort_keys=True) + "\n"
+            if args.out:
+                Path(args.out).write_bytes(rendered.encode("ascii"))
+                print(f"ATTENUATED_IR: {args.out} (IR-SHA256={child_ir['ir_sha256'][:12]}, parent={ir['ir_sha256'][:12]})")
+            else:
+                print(rendered, end="")
+            return 0
+        except AttenuationError as exc:
+            print(f"[C-qUR-ATTENUATE-ERR] {exc}", file=sys.stderr)
+            return 2
 
     if args.explain:
         print(explain_ir(ir))

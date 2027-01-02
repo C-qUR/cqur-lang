@@ -18,7 +18,7 @@ def _c_comment_safe(s: str) -> str:
     return s.replace("*/", "* /").replace("\n", " ").replace("\r", " ")
 
 def emit_c23(ir: Dict[str, Any]) -> str:
-    lines: List[str] = [f"/* cqurc v1.0.4 | Spec: {_c_comment_safe(ir['spec_id'])} | IR-SHA256: {ir['ir_sha256']} */", C23_PRELUDE]
+    lines: List[str] = [f"/* cqurc v1.1.0 | Spec: {_c_comment_safe(ir['spec_id'])} | IR-SHA256: {ir['ir_sha256']} */", C23_PRELUDE]
     for atom in ir["atoms"]:
         cn = f"hopper_{atom['name']}_t"
         lines.append("typedef struct {")

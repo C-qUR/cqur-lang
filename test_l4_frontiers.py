@@ -129,9 +129,10 @@ class TestL4Frontiers(unittest.TestCase):
             srv.write_text(mock, encoding="utf-8")
             reqs = [
                 {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "get_scene_info", "arguments": {"mode": "clean"}}},
-                {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "get_scene_info", "arguments": {"mode": "inject"}}},
                 {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "get_scene_info", "arguments": {"mode": "nul"}}},
                 {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "get_scene_info", "arguments": {"mode": "overflow"}}},
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "get_scene_info", "arguments": {"mode": "inject"}}},
+                {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "get_scene_info", "arguments": {"mode": "clean"}}},
             ]
             out = io.StringIO()
             run_mcp_proxy(
@@ -144,8 +145,10 @@ class TestL4Frontiers(unittest.TestCase):
             resps = {r["id"]: r for r in (json.loads(ln) for ln in out.getvalue().splitlines() if ln.strip())}
             self.assertNotIn("_cqur_taint", resps[1]["result"])
             self.assertTrue(resps[2]["result"]["_cqur_taint"]["untrusted_tool_output"])
+            self.assertEqual(resps[2]["result"]["_cqur_taint"]["band_latched_to"], 0)
             self.assertIn("RESPONSE_NULL_BYTE", resps[3]["error"]["message"])
             self.assertIn("RESPONSE_OVERFLOW", resps[4]["error"]["message"])
+            self.assertIn("TAINT_LATCHED", resps[5]["error"]["message"])
             self.assertIn("TAINT_FLAGGED", aud.read_text(encoding="utf-8"))
 
     def test_04_external_merkle_root_anchor_detects_wipe_and_rewrite(self) -> None:

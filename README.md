@@ -1,6 +1,6 @@
 [![PyPI](https://img.shields.io/pypi/v/cqur-lang)](https://pypi.org/project/cqur-lang/) [![Verify](https://github.com/C-qUR/cqur-lang/actions/workflows/verify.yml/badge.svg)](https://github.com/C-qUR/cqur-lang/actions/workflows/verify.yml)
 
-# C-qUR Language (`cqur-lang` v1.0.4)
+# C-qUR Language (`cqur-lang` v1.1.0)
 
 **Deterministic, capability-bounded governance compiler, sub-microsecond lock-free SHM IPC monitor, and offline Merkle-replay MCP proxy firewall for AI agents.**
 
@@ -63,7 +63,11 @@ Run `cqurc --bench` or `cqurc --bench-shm` on any machine to reproduce these tie
    * `--emit-blood <out.blood>`: Algebraic effect handler emitter.
 3. **Ascending Merkle-Chained Audit Ledger & Offline Replay (`C-qUR-Merkle.v1`):**
    * `--audit <log.jsonl>` & `--verify-audit <log.jsonl>`: `E_up` Merkle-chained `SHA-256` execution receipts (`ALLOWED`, `SEALED`, `DENIED`, `ROOT_ESCAPE`, `REFRACTORY`) capturing pre-execution capability state.
-   * `cqur-replay <log-or-hash>` / `cqurc --replay <log-or-hash>`: Offline deterministic replay verifier with `O(log N)` Merkle inclusion proofs and forged-state detection.
+   * `cqur-replay <log-or-hash>` / `cqurc --replay <log-or-hash>`: Offline deterministic replay verifier with `O(log N)` Merkle inclusion proofs, external root anchoring (`--anchor-out` / `--expect-root`), and compact `E_up` context-packet folding (`--fold`).
+   * **v1.1.0 Model Upgrades (Safe & Capable for Everyone):**
+     * **Monotonic `E_down` Attenuation (`--attenuate`):** Mint strictly narrower child agent policies (`--max-band`, `--sub-root`, `--max-refractory`, `--allow-tools`); any widening attempt fails closed.
+     * **Automatic Taint-Triggered Band Latch:** Reading untrusted tool output containing prompt-injection signatures automatically latches the session to read-only band `0` until a human reviews.
+     * **Structured Capability Witnesses:** Every firewall denial includes `error.data.cqur_witness` with exact `allowed_tools`, `allowed_roots`, `remaining_refractory`, and a plain-English recovery `hint` so smaller local models and humans recover immediately.
 
 ---
 
@@ -82,7 +86,7 @@ Run `cqurc --bench` or `cqurc --bench-shm` on any machine to reproduce these tie
 * [WHITEPAPER.md](WHITEPAPER.md) -- **Bounded Latent Autonomy** (Whitepaper v1.2, architecture, SHM ABI, Merkle ledger, empirical `p99` tables, security boundaries, worked trace).
 * [SPEC.md](SPEC.md) -- Formal EBNF grammar, `H-00`..`H-05` invariant axioms, `C-qUR-IR.v0.1` schema, SHM binary ABI, and `C-qUR-Merkle.v1` ledger spec.
 * [BENCHMARKS.md](BENCHMARKS.md) -- Multi-preset `p50`/`p95`/`p99` benchmarks, hostile SHM fuzzing matrix, and self-hosted closed-loop velocity scorecard.
-* [CITATION.cff](CITATION.cff) -- Academic/technical citation metadata (`cqur-lang` v1.0.4).
+* [CITATION.cff](CITATION.cff) -- Academic/technical citation metadata (`cqur-lang` v1.1.0).
 * Native self-hosting clean-room gate: `cqurc --sterilize` and `cqurc --install-hooks` (`examples/repo_sanitize.cqur`).
 
 ## License

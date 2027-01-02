@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cqur-lang"
-version = "1.0.4"
+version = "1.1.0"
 description = "C-qUR Language: Capability-bounded governance compiler and plug-and-play MCP proxy firewall"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -18,7 +18,7 @@ cqur-replay = "merkle_ledger:main"
 
 [tool.setuptools]
 py-modules = [
-    "ast_nodes", "auto_guard", "bench_runner", "demo_report", "bandpass_checker", "blood_emitter",
+    "ast_nodes", "attenuate", "auto_guard", "bench_runner", "demo_report", "bandpass_checker", "blood_emitter",
     "c23_emitter", "c23_runtime", "cqurc", "hopper_runner",
     "hopperc", "lexer", "mcp_bridge", "mcp_proxy", "merkle_ledger", "parser",
     "redteam", "seal_compiler", "shm_ipc", "sterilize_gate", "tokens", "verify"

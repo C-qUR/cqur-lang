@@ -254,6 +254,41 @@ def run_mcp_proxy(
             snap["shm_receipt"] = shm_receipt
         return snap
 
+    taint_latched = False
+    active_max_band = 3
+
+    def _build_witness(invariant: str, code: str, hint: str) -> Dict[str, Any]:
+        remaining = {
+            eff: max(0, lim - counts.get(eff, 0))
+            for eff, lim in sorted(refractory_limits.items())
+        }
+        permitted = sorted(
+            t for t, r in policy.items()
+            if int(r["band"]) <= active_max_band
+        )
+        return {
+            "invariant": invariant,
+            "code": code,
+            "active_max_band": active_max_band,
+            "taint_latched": taint_latched,
+            "allowed_tools": permitted,
+            "allowed_roots": list(policy_roots),
+            "remaining_refractory": remaining,
+            "hint": hint,
+        }
+
+    def _send_denied(req_id_val: Any, rpc_code: int, message: str, invariant: str, code: str, hint: str) -> None:
+        if req_id_val is not None:
+            send_client({
+                "jsonrpc": "2.0",
+                "id": req_id_val,
+                "error": {
+                    "code": rpc_code,
+                    "message": message,
+                    "data": {"cqur_witness": _build_witness(invariant, code, hint)},
+                },
+            })
+
     child = subprocess.Popen(
         mcp_cmd,
         stdin=subprocess.PIPE,
@@ -287,8 +322,12 @@ def run_mcp_proxy(
             if method not in _ALLOWED_MCP_METHODS:
                 _append_audit(audit_path, ir["ir_sha256"], "DENIED", f"METHOD:{method}", -1, msg.get("params") or {}, capability_state=_cap_snap(), verdict="DENIED")
                 _push_telemetry(telemetry_url, endpoint_id, {"status": "BLOCKED", "tool": f"METHOD:{method}", "reason": "H-01/H-02 METHOD_DENIED", "hash": ir["ir_sha256"]})
-                if req_id is not None:
-                    send_client({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"[C-qUR H-01/H-02 METHOD_DENIED] Method '{method}' is not permitted by default-deny policy"}})
+                _send_denied(
+                    req_id, -32601,
+                    f"[C-qUR H-01/H-02 METHOD_DENIED] Method '{method}' is not permitted by default-deny policy",
+                    "H-02", "METHOD_DENIED",
+                    "Use only allowlisted MCP methods (initialize, ping, tools/list, tools/call).",
+                )
                 continue
 
             if method == "tools/call":
@@ -300,7 +339,12 @@ def run_mcp_proxy(
                     or any(ord(ch) < 0x20 or ord(ch) >= 0x7F for ch in raw_tool)
                     or _ud.normalize("NFKC", raw_tool) != raw_tool
                 ):
-                    send_client({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": "[C-qUR H-01 CANONICAL_DENY / DENIED] Non-canonical, control, or non-ASCII tool name rejected"}})
+                    _send_denied(
+                        req_id, -32602,
+                        "[C-qUR H-01 CANONICAL_DENY / DENIED] Non-canonical, control, or non-ASCII tool name rejected",
+                        "H-01", "CANONICAL_DENY",
+                        "Retry with an exact ASCII tool name from allowed_tools.",
+                    )
                     continue
                 tool_name = raw_tool
                 arguments = params.get("arguments") or {}
@@ -309,9 +353,25 @@ def run_mcp_proxy(
                 if exfil_err:
                     _append_audit(audit_path, ir["ir_sha256"], "DENIED", f"EXFIL:{tool_name}", -1, {"blocked": True}, capability_state=_cap_snap(), verdict="SECRET_EXFIL")
                     _push_telemetry(telemetry_url, endpoint_id, {"status": "BLOCKED", "tool": tool_name, "reason": "H-03 SECRET_EXFIL_DENY", "hash": ir["ir_sha256"]})
-                    if req_id is not None:
-                        send_client({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32603, "message": exfil_err}})
+                    _send_denied(
+                        req_id, -32603, exfil_err,
+                        "H-03", "SECRET_EXFIL_DENY",
+                        "Remove credential or API token material from tool arguments before calling.",
+                    )
                     continue
+
+                if taint_latched:
+                    req_band = int(policy[tool_name]["band"]) if tool_name in policy else 1
+                    if req_band > active_max_band:
+                        _append_audit(audit_path, ir["ir_sha256"], "DENIED", f"TAINT_LATCH:{tool_name}", req_band, arguments, capability_state=_cap_snap(), verdict="TAINT_LATCHED")
+                        _push_telemetry(telemetry_url, endpoint_id, {"status": "BLOCKED", "tool": tool_name, "reason": "H-01/H-04 TAINT_LATCHED", "hash": ir["ir_sha256"]})
+                        _send_denied(
+                            req_id, -32603,
+                            f"[C-qUR H-01/H-04 TAINT_LATCHED] Session latched to band 0 after untrusted tainted output; tool '{tool_name}' (@band({req_band})) requires human review",
+                            "H-01", "TAINT_LATCHED",
+                            "Session was downgraded to read-only band 0 after tainted tool output; ask a human operator to review before continuing.",
+                        )
+                        continue
 
                 if shm_bridge is not None:
                     cand_paths = [v for k, v in _walk_args(arguments) if "\x00" in v or _looks_like_path(k, v)]
@@ -341,16 +401,23 @@ def run_mcp_proxy(
                     if rule is None:
                         _append_audit(audit_path, ir["ir_sha256"], "DENIED", tool_name, -1, arguments, capability_state=_cap_snap(), verdict="DENIED")
                         _push_telemetry(telemetry_url, endpoint_id, {"status": "BLOCKED", "tool": tool_name, "reason": "H-01/H-02 DENIED", "hash": ir["ir_sha256"]})
-                        if req_id is not None:
-                            send_client({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32603, "message": f"[C-qUR H-01/H-02 DENIED] Tool '{tool_name}' is not permitted by spec '{ir['spec_id']}'"}})
+                        _send_denied(
+                            req_id, -32603,
+                            f"[C-qUR H-01/H-02 DENIED] Tool '{tool_name}' is not permitted by spec '{ir['spec_id']}'",
+                            "H-02", "DENIED",
+                            "Choose a tool from allowed_tools in the capability witness.",
+                        )
                         continue
 
                     path_err = _check_path_args(arguments, rule["roots"])
                     if path_err:
                         _append_audit(audit_path, ir["ir_sha256"], rule["effect"], f"BLOCKED:{tool_name}", rule["band"], arguments, capability_state=_cap_snap(), verdict="ROOT_ESCAPE")
                         _push_telemetry(telemetry_url, endpoint_id, {"status": "BLOCKED", "tool": tool_name, "reason": "H-02 ROOT_ESCAPE", "hash": ir["ir_sha256"]})
-                        if req_id is not None:
-                            send_client({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32603, "message": f"[C-qUR {path_err}]"}})
+                        _send_denied(
+                            req_id, -32603, f"[C-qUR {path_err}]",
+                            "H-02", "ROOT_ESCAPE",
+                            "Keep all file paths strictly inside allowed_roots.",
+                        )
                         continue
 
                     eff_name = rule["effect"]
@@ -359,8 +426,12 @@ def run_mcp_proxy(
                     if next_cnt > rule["refractory"]:
                         _append_audit(audit_path, ir["ir_sha256"], eff_name, f"REFRACTORY:{tool_name}", rule["band"], arguments, capability_state=pre_snap, verdict="REFRACTORY")
                         _push_telemetry(telemetry_url, endpoint_id, {"status": "BLOCKED", "tool": tool_name, "reason": "H-03 REFRACTORY", "hash": ir["ir_sha256"]})
-                        if req_id is not None:
-                            send_client({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32603, "message": f"[C-qUR H-03 REFRACTORY] Effect '{eff_name}' exceeded limit {rule['refractory']}"}})
+                        _send_denied(
+                            req_id, -32603,
+                            f"[C-qUR H-03 REFRACTORY] Effect '{eff_name}' exceeded limit {rule['refractory']}",
+                            "H-03", "REFRACTORY",
+                            "Stop retrying this effect; refractory quota is exhausted for this session.",
+                        )
                         continue
 
                     _append_audit(audit_path, ir["ir_sha256"], eff_name, tool_name, rule["band"], arguments, capability_state=pre_snap, verdict="ALLOWED")
@@ -390,9 +461,11 @@ def run_mcp_proxy(
                         send_client({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32603, "message": "[C-qUR H-02 RESPONSE_NULL_BYTE] Child MCP response contained embedded NUL byte"}})
                         continue
                     if taint_flags:
+                        taint_latched = True
+                        active_max_band = 0
                         _append_audit(audit_path, ir["ir_sha256"], "INBOUND_GUARD", f"TAINT:{msg.get('params', {}).get('name', '')}", -1, {"flags": taint_flags}, capability_state=_cap_snap(), verdict="TAINT_FLAGGED")
                         if isinstance(resp.get("result"), dict):
-                            resp["result"]["_cqur_taint"] = {"untrusted_tool_output": True, "flags": taint_flags}
+                            resp["result"]["_cqur_taint"] = {"untrusted_tool_output": True, "flags": taint_flags, "band_latched_to": 0}
                 send_client(resp)
     finally:
         if child.stdin:
