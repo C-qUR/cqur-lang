@@ -66,7 +66,7 @@ class TestSterilizationAudit(unittest.TestCase):
                 self.assertGreater(rep["max_heat"], 10)
                 self.assertIn(exp_code, [v["code"] for v in rep["violations"]])
 
-def test_04_blocks_duplicates_recursion_and_enforces_runtime_seal(self):
+    def test_05_blocks_duplicates_recursion_and_enforces_runtime_seal(self):
         dup = 'spec "D"\nmembrane M { allow band 0..1; }\nmembrane M { allow band 0..1; }\natom A { b: Slice<u8,1..8>, band: Band<0>, }\nverb v(a: linear A) -> Sealed @band(0) @uses(M) { a |> seal(bytes > 0) }'
         with self.assertRaises(InvariantError) as c1:
             verify_and_lower(Parser(tokenize(dup)).parse_program())
@@ -77,15 +77,20 @@ def test_04_blocks_duplicates_recursion_and_enforces_runtime_seal(self):
             verify_and_lower(Parser(tokenize(rec)).parse_program())
         self.assertEqual(c2.exception.code, "H-03")
 
-        cc = shutil.which("cl") or shutil.which("clang") or shutil.which("gcc")
-        if cc and sys.platform == "win32":
+        from shm_ipc import find_c23_toolchain
+        tc = find_c23_toolchain()
+        if tc and sys.platform == "win32":
+            kind, cc = tc
             with tempfile.TemporaryDirectory(dir=".") as td:
                 tdp = Path(td)
                 src = Path("hello.cqur").read_text(encoding="utf-8").replace("seal(heat <= 95)", "seal(heat <= 5)")
                 ir = verify_and_lower(Parser(tokenize(src)).parse_program())
                 cf, ef, inf = tdp / "s.c", tdp / "s.exe", tdp / "ok.txt"
                 cf.write_text(emit_c23(ir), encoding="utf-8"); inf.write_bytes(b"OK")
-                if cc.lower().endswith("cl.exe"):
+                if kind == "msvc_vcvars":
+                    cmd = f'"{cc}" >nul && cl /nologo /std:c11 /Fo:"{tdp}\\s.obj" /Fe:"{ef}" "{cf}" bcrypt.lib'
+                    subprocess.run(cmd, shell=True, check=True, stdout=subprocess.DEVNULL)
+                elif kind == "msvc_direct":
                     subprocess.run([cc, "/nologo", "/std:c11", f"/Fo:{tdp}\\s.obj", f"/Fe:{ef}", str(cf), "bcrypt.lib"], check=True, stdout=subprocess.DEVNULL)
                 else:
                     subprocess.run([cc, "-std=c2x", "-O2", str(cf), "-lbcrypt", "-o", str(ef)], check=True)

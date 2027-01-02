@@ -65,7 +65,7 @@ def run_benchmark(src_text: str, label: str = "preset:blender") -> str:
             "    volatile uint64_t acc = 0;\n"
             "    timespec_get(&t0, TIME_UTC);\n"
             "    for (int i = 0; i < 1000000; i++) {\n"
-            "        bool ok = hopper_within_root(\".\", \"sample.txt\");\n"
+            "        bool ok = hopper_within_root(\"sample.txt\", \".\");\n"
             "        acc += ok ? 1u : 0u;\n"
             "    }\n"
             "    timespec_get(&t1, TIME_UTC);\n"

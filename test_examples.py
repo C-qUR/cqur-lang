@@ -86,6 +86,7 @@ class TestGovernanceExamples(unittest.TestCase):
                 self.assertNotEqual(bad.returncode, 0)
         finally:
             srv.shutdown()
+            srv.server_close()
 
 if __name__ == "__main__":
     unittest.main()

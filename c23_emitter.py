@@ -7,7 +7,7 @@ def _c_type(t: str) -> str:
     return {"u8": "uint8_t", "u32": "uint32_t", "u64": "uint64_t", "Str": "const char*", "Path": "const char*", "Sealed": "hopper_sealed_t", "Result": "hopper_sealed_t"}.get(b, f"hopper_{b}_t")
 
 def emit_c23(ir: Dict[str, Any]) -> str:
-    lines: List[str] = [f"/* cqurc v0.5 | Spec: {ir['spec_id']} | IR-SHA256: {ir['ir_sha256']} */", C23_PRELUDE]
+    lines: List[str] = [f"/* cqurc v1.0.1 | Spec: {ir['spec_id']} | IR-SHA256: {ir['ir_sha256']} */", C23_PRELUDE]
     for atom in ir["atoms"]:
         cn = f"hopper_{atom['name']}_t"
         lines.append("typedef struct {")

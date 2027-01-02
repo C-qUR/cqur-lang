@@ -34,7 +34,7 @@ class TestGovernedRunner(unittest.TestCase):
             self.assertEqual(out["mcp_calls"], 1)
             self.assertEqual(verify_audit_log(str(audit)), 2)
 
-def test_03_cli_mcp_cmd_and_persistent_state(self):
+    def test_03_cli_mcp_cmd_and_persistent_state(self):
         with tempfile.TemporaryDirectory(dir=".") as td:
             tdp = Path(td)
             srv, pkt, st, aud = tdp / "srv.py", tdp / "pkt.bin", tdp / "state.json", tdp / "audit.jsonl"
@@ -42,7 +42,7 @@ def test_03_cli_mcp_cmd_and_persistent_state(self):
             cmd = [sys.executable, "cqurc.py", "examples/mcp_pipeline.cqur", "--run", str(pkt), "--mcp-cmd", f"{sys.executable} {srv}", "--state", str(st), "--audit", str(aud)]
             ok = subprocess.run(cmd, capture_output=True, text=True, check=True)
             self.assertEqual(json.loads(ok.stdout)["mcp_calls"], 1)
-            self.assertEqual(verify_audit_log(str(aud)), 1)
+            self.assertEqual(verify_audit_log(str(aud)), 2)
             va = subprocess.run([sys.executable, "cqurc.py", "--verify-audit", str(aud)], capture_output=True, text=True, check=True)
             self.assertIn("AUDIT_OK", va.stdout)
             blocked = subprocess.run(cmd, capture_output=True, text=True)

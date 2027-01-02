@@ -34,7 +34,7 @@ class TestMcpBridge(unittest.TestCase):
             with self.assertRaises(mod.HopperBridgeError):
                 client.git_status()
 
-def test_02_persistent_refractory_and_tamper_evident_audit_log(self):
+    def test_02_persistent_refractory_and_tamper_evident_audit_log(self):
         with tempfile.TemporaryDirectory(dir=".") as td:
             tdp = Path(td)
             bridge_py, srv_py = tdp / "bridge.py", tdp / "mock_mcp.py"

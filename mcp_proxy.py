@@ -62,7 +62,34 @@ def _extract_roots(m: Dict[str, Any]) -> List[str]:
             out.append(os.path.realpath(val))
         elif isinstance(val, list):
             out.extend(os.path.realpath(x) for x in val if isinstance(x, str) and x)
+    for r in m.get("rules", []):
+        if isinstance(r, dict) and r.get("action") == "root" and r.get("root_path"):
+            out.append(os.path.realpath(r["root_path"]))
     return out
+
+def _membrane_band_decision(m: Dict[str, Any], band: int) -> tuple[bool, bool]:
+    denied = band in m.get("denied_bands", [])
+    allowed = (not m.get("allowed_bands")) or (band in m["allowed_bands"])
+    rules = m.get("rules", [])
+    if rules:
+        rule_allowed = False
+        has_allow_deny = False
+        for r in rules:
+            if not isinstance(r, dict):
+                continue
+            act = r.get("action")
+            if act in ("allow", "deny"):
+                has_allow_deny = True
+                lo = int(r.get("band_min", 0))
+                hi = int(r.get("band_max", 0))
+                if lo <= band <= hi:
+                    if act == "deny":
+                        denied = True
+                    elif act == "allow":
+                        rule_allowed = True
+        if has_allow_deny:
+            allowed = rule_allowed
+    return allowed, denied
 
 def _build_policy_table(ir: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
     membranes = ir.get("membranes", [])
@@ -72,12 +99,11 @@ def _build_policy_table(ir: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
     allowed_tools: Dict[str, Dict[str, Any]] = {}
     for eff in ir.get("effects", []):
         band = int(eff["band"])
-        permitted = any(
-            (band not in m.get("denied_bands", [])) and (not m.get("allowed_bands") or band in m["allowed_bands"])
-            for m in membranes
-        ) if membranes else True
-        if any(band in m.get("denied_bands", []) for m in membranes):
-            permitted = False
+        if membranes:
+            decs = [_membrane_band_decision(m, band) for m in membranes]
+            permitted = any(a and not d for a, d in decs) and not any(d for _, d in decs)
+        else:
+            permitted = True
         if not permitted:
             continue
         for op in eff.get("ops", []):
@@ -280,5 +306,7 @@ def run_mcp_proxy(
     finally:
         if child.stdin:
             child.stdin.close()
+        if child.stdout:
+            child.stdout.close()
         child.wait(timeout=5)
     return 0

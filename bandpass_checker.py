@@ -21,9 +21,26 @@ def _membrane_permits(mem: MembraneDecl, band: int) -> bool:
     return allowed
 
 def verify_and_lower(prog: HopperProgram) -> Dict[str, Any]:
-    membranes: Dict[str, MembraneDecl] = {m.name: m for m in prog.membranes}
-    effects: Dict[str, EffectDecl] = {e.name: e for e in prog.effects}
-    atoms: Dict[str, Any] = {a.name: a for a in prog.atoms}
+    membranes: Dict[str, MembraneDecl] = {}
+    for m in prog.membranes:
+        if m.name in membranes:
+            raise InvariantError("H-02", "DUPLICATE_DECL", m.span, f"Duplicate membrane '{m.name}'", "Give each membrane a unique name.")
+        membranes[m.name] = m
+    effects: Dict[str, EffectDecl] = {}
+    for e in prog.effects:
+        if e.name in effects:
+            raise InvariantError("H-02", "DUPLICATE_DECL", e.span, f"Duplicate effect '{e.name}'", "Give each effect a unique name.")
+        effects[e.name] = e
+    atoms: Dict[str, Any] = {}
+    for a in prog.atoms:
+        if a.name in atoms:
+            raise InvariantError("H-02", "DUPLICATE_DECL", a.span, f"Duplicate atom '{a.name}'", "Give each atom a unique name.")
+        atoms[a.name] = a
+    seen_intakes = set()
+    for inc in prog.intakes:
+        if inc.name in seen_intakes:
+            raise InvariantError("H-02", "DUPLICATE_DECL", inc.span, f"Duplicate intake '{inc.name}'", "Give each intake a unique name.")
+        seen_intakes.add(inc.name)
 
     ir_intakes: List[Dict[str, Any]] = []
     for inc in prog.intakes:
@@ -45,7 +62,29 @@ def verify_and_lower(prog: HopperProgram) -> Dict[str, Any]:
         if not any(_membrane_permits(m, atom_band) for m in inc_mems):
             raise InvariantError("H-02", "INTAKE_MEMBRANE_DENIED", inc.span, f"No membrane in intake '{inc.name}' allows band {atom_band}", "Attach a membrane with 'allow band 0..1;' to @uses(...).")
         roots = [r.root_path for m in inc_mems for r in m.rules if r.action == "root" and r.root_path]; ir_intakes.append({"name": inc.name, "arg_index": inc.arg_index, "target_atom": inc.target_atom, "min_bytes": min_b, "max_bytes": max_b, "band": atom_band, "uses": inc.uses, "root_paths": roots})
-    verbs_map = {vb.name: vb for vb in prog.verbs}
+    verbs_map: Dict[str, Any] = {}
+    for vb in prog.verbs:
+        if vb.name in verbs_map:
+            raise InvariantError("H-02", "DUPLICATE_DECL", vb.span, f"Duplicate verb '{vb.name}'", "Give each verb a unique name.")
+        verbs_map[vb.name] = vb
+
+    # H-03: Reject direct or mutual verb transform recursion via DFS
+    visiting: set[str] = set()
+    visited: set[str] = set()
+    def _check_cycle(vname: str) -> None:
+        if vname in visiting:
+            raise InvariantError("H-03", "RECURSIVE_VERB", verbs_map[vname].span, f"Recursive transform cycle involving verb '{vname}'", "Remove direct or mutual recursion from verb pipelines.")
+        if vname in visited or vname not in verbs_map:
+            return
+        visiting.add(vname)
+        for st in verbs_map[vname].stages:
+            if st.kind == "transform" and st.verb_name in verbs_map:
+                _check_cycle(st.verb_name)
+        visiting.remove(vname)
+        visited.add(vname)
+    for vname in verbs_map:
+        _check_cycle(vname)
+
     ir_verbs: List[Dict[str, Any]] = []
     for v in prog.verbs:
         declared_mems = [membranes[u] for u in v.uses if u in membranes]

@@ -40,19 +40,23 @@ class TestHopperStress(unittest.TestCase):
             tokenize('spec "bad_\u00e9"')
 
     def test_04_c23_runtime_boundary_matrix(self):
-        import shutil
-        cc = shutil.which("cl") or shutil.which("clang") or shutil.which("gcc")
-        if not cc or sys.platform != "win32":
-            self.skipTest("No C compiler on PATH")
+        from shm_ipc import find_c23_toolchain
+        tc = find_c23_toolchain()
+        if not tc:
+            self.skipTest("No C compiler available")
+        kind, cc = tc
         with tempfile.TemporaryDirectory(dir=".") as td:
             tdp = Path(td)
-            c_file, exe_file = tdp / "gate.c", tdp / "gate.exe"
+            c_file, exe_file = tdp / "gate.c", tdp / ("gate.exe" if sys.platform == "win32" else "gate")
             ir = verify_and_lower(Parser(tokenize(Path("hello.cqur").read_text(encoding="utf-8"))).parse_program())
             c_file.write_text(emit_c23(ir), encoding="utf-8")
-            if cc.lower().endswith("cl.exe"):
+            if kind == "msvc_vcvars":
+                cmd = f'"{cc}" >nul && cl /nologo /std:c11 /Fo:"{tdp}\\g.obj" /Fe:"{exe_file}" "{c_file}" bcrypt.lib'
+                subprocess.run(cmd, shell=True, check=True, stdout=subprocess.DEVNULL)
+            elif kind == "msvc_direct":
                 subprocess.run([cc, "/nologo", "/std:c11", f"/Fo:{tdp}\\g.obj", f"/Fe:{exe_file}", str(c_file), "bcrypt.lib"], check=True, stdout=subprocess.DEVNULL)
             else:
-                subprocess.run([cc, "-std=c2x", "-O2", str(c_file), "-lbcrypt", "-o", str(exe_file)], check=True)
+                subprocess.run([cc, "-std=c2x", "-O2", str(c_file)] + (["-lbcrypt"] if sys.platform == "win32" else []) + ["-o", str(exe_file)], check=True)
             empty_f, over_f, ok_f = tdp / "empty.bin", tdp / "over.bin", tdp / "ok.bin"
             empty_f.write_bytes(b"")
             over_f.write_bytes(b"A" * 4097)
