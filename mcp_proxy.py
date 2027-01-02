@@ -141,16 +141,35 @@ def run_mcp_proxy(
     out_stream: Any = None,
     telemetry_url: Optional[str] = None,
     endpoint_id: str = "local-endpoint",
+    shm_bridge: Any = None,
 ) -> int:
     ins = in_stream if in_stream is not None else sys.stdin
     outs = out_stream if out_stream is not None else sys.stdout
     policy = _build_policy_table(ir)
+    refractory_limits = {e["name"]: int(e["refractory"]) for e in ir.get("effects", [])}
+    policy_roots: List[str] = []
+    for _rule in policy.values():
+        for _rp in _rule.get("roots", []):
+            if _rp not in policy_roots:
+                policy_roots.append(_rp)
     sp = Path(state_path) if state_path else None
     counts: Dict[str, int] = (
         json.loads(sp.read_text(encoding="utf-8")).get("counts", {})
         if (sp and sp.exists() and json.loads(sp.read_text(encoding="utf-8")).get("ir_sha256") == ir["ir_sha256"])
         else {}
     )
+
+    def _cap_snap(shm_receipt: str = "") -> Dict[str, Any]:
+        snap: Dict[str, Any] = {
+            "counts": dict(counts),
+            "heat": 0,
+            "ir_sha256": ir["ir_sha256"],
+            "refractory_limits": refractory_limits,
+            "roots": policy_roots,
+        }
+        if shm_receipt:
+            snap["shm_receipt"] = shm_receipt
+        return snap
 
     child = subprocess.Popen(
         mcp_cmd,
@@ -190,36 +209,62 @@ def run_mcp_proxy(
                     continue
                 tool_name = raw_tool
                 arguments = params.get("arguments") or {}
-                rule = policy.get(tool_name)
 
-                if rule is None:
-                    _append_audit(audit_path, ir["ir_sha256"], "DENIED", tool_name, -1, arguments)
-                    _push_telemetry(telemetry_url, endpoint_id, {"status": "BLOCKED", "tool": tool_name, "reason": "H-01/H-02 DENIED", "hash": ir["ir_sha256"]})
-                    if req_id is not None:
-                        send_client({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32603, "message": f"[C-qUR H-01/H-02 DENIED] Tool '{tool_name}' is not permitted by spec '{ir['spec_id']}'"}})
-                    continue
+                if shm_bridge is not None:
+                    cand_paths = [v for k, v in _walk_args(arguments) if "\x00" in v or _looks_like_path(k, v)]
+                    verdict = shm_bridge.submit_and_wait(tool_name, path_arg=(cand_paths[0] if cand_paths else ""), with_receipt=bool(audit_path))
+                    if verdict["allowed"] and len(cand_paths) > 1:
+                        for extra_p in cand_paths[1:]:
+                            extra_v = shm_bridge.submit_and_wait(tool_name, path_arg=extra_p, path_check_only=True)
+                            if not extra_v["allowed"]:
+                                verdict = extra_v
+                                break
+                    cap_snap = _cap_snap(verdict.get("receipt_sha256", ""))
+                    if not verdict["allowed"]:
+                        reason = verdict["reason"]
+                        v_tag = "REFRACTORY" if "REFRACTORY" in reason else ("ROOT_ESCAPE" if "ROOT" in reason or "NULL" in reason else "DENIED")
+                        _append_audit(audit_path, ir["ir_sha256"], "DENIED", f"SHM:{tool_name}", int(verdict["band"]) if verdict["band"] < 16 else -1, arguments, capability_state=cap_snap, verdict=v_tag)
+                        _push_telemetry(telemetry_url, endpoint_id, {"status": "BLOCKED", "tool": tool_name, "reason": reason, "hash": ir["ir_sha256"]})
+                        if req_id is not None:
+                            send_client({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32603, "message": f"[C-qUR SHM {reason}] Tool '{tool_name}' denied by C23 reference monitor"}})
+                        continue
+                    eff_name = policy[tool_name]["effect"] if tool_name in policy else "SHM"
+                    _append_audit(audit_path, ir["ir_sha256"], eff_name, tool_name, int(verdict["band"]), arguments, capability_state=cap_snap, verdict="ALLOWED")
+                    counts[eff_name] = counts.get(eff_name, 0) + 1
+                    _push_telemetry(telemetry_url, endpoint_id, {"status": "ALLOWED", "tool": tool_name, "reason": "ok", "hash": ir["ir_sha256"]})
+                else:
+                    rule = policy.get(tool_name)
 
-                path_err = _check_path_args(arguments, rule["roots"])
-                if path_err:
-                    _append_audit(audit_path, ir["ir_sha256"], rule["effect"], f"BLOCKED:{tool_name}", rule["band"], arguments)
-                    _push_telemetry(telemetry_url, endpoint_id, {"status": "BLOCKED", "tool": tool_name, "reason": "H-02 ROOT_ESCAPE", "hash": ir["ir_sha256"]})
-                    if req_id is not None:
-                        send_client({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32603, "message": f"[C-qUR {path_err}]"}})
-                    continue
+                    if rule is None:
+                        _append_audit(audit_path, ir["ir_sha256"], "DENIED", tool_name, -1, arguments, capability_state=_cap_snap(), verdict="DENIED")
+                        _push_telemetry(telemetry_url, endpoint_id, {"status": "BLOCKED", "tool": tool_name, "reason": "H-01/H-02 DENIED", "hash": ir["ir_sha256"]})
+                        if req_id is not None:
+                            send_client({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32603, "message": f"[C-qUR H-01/H-02 DENIED] Tool '{tool_name}' is not permitted by spec '{ir['spec_id']}'"}})
+                        continue
 
-                eff_name = rule["effect"]
-                counts[eff_name] = counts.get(eff_name, 0) + 1
-                if counts[eff_name] > rule["refractory"]:
-                    _append_audit(audit_path, ir["ir_sha256"], eff_name, f"REFRACTORY:{tool_name}", rule["band"], arguments)
-                    _push_telemetry(telemetry_url, endpoint_id, {"status": "BLOCKED", "tool": tool_name, "reason": "H-03 REFRACTORY", "hash": ir["ir_sha256"]})
-                    if req_id is not None:
-                        send_client({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32603, "message": f"[C-qUR H-03 REFRACTORY] Effect '{eff_name}' exceeded limit {rule['refractory']}"}})
-                    continue
+                    path_err = _check_path_args(arguments, rule["roots"])
+                    if path_err:
+                        _append_audit(audit_path, ir["ir_sha256"], rule["effect"], f"BLOCKED:{tool_name}", rule["band"], arguments, capability_state=_cap_snap(), verdict="ROOT_ESCAPE")
+                        _push_telemetry(telemetry_url, endpoint_id, {"status": "BLOCKED", "tool": tool_name, "reason": "H-02 ROOT_ESCAPE", "hash": ir["ir_sha256"]})
+                        if req_id is not None:
+                            send_client({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32603, "message": f"[C-qUR {path_err}]"}})
+                        continue
 
-                if sp:
-                    sp.write_text(json.dumps({"ir_sha256": ir["ir_sha256"], "counts": counts}, sort_keys=True) + "\n", encoding="utf-8")
-                _append_audit(audit_path, ir["ir_sha256"], eff_name, tool_name, rule["band"], arguments)
-                _push_telemetry(telemetry_url, endpoint_id, {"status": "ALLOWED", "tool": tool_name, "reason": "ok", "hash": ir["ir_sha256"]})
+                    eff_name = rule["effect"]
+                    pre_snap = _cap_snap()
+                    next_cnt = counts.get(eff_name, 0) + 1
+                    if next_cnt > rule["refractory"]:
+                        _append_audit(audit_path, ir["ir_sha256"], eff_name, f"REFRACTORY:{tool_name}", rule["band"], arguments, capability_state=pre_snap, verdict="REFRACTORY")
+                        _push_telemetry(telemetry_url, endpoint_id, {"status": "BLOCKED", "tool": tool_name, "reason": "H-03 REFRACTORY", "hash": ir["ir_sha256"]})
+                        if req_id is not None:
+                            send_client({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32603, "message": f"[C-qUR H-03 REFRACTORY] Effect '{eff_name}' exceeded limit {rule['refractory']}"}})
+                        continue
+
+                    _append_audit(audit_path, ir["ir_sha256"], eff_name, tool_name, rule["band"], arguments, capability_state=pre_snap, verdict="ALLOWED")
+                    counts[eff_name] = next_cnt
+                    if sp:
+                        sp.write_text(json.dumps({"ir_sha256": ir["ir_sha256"], "counts": counts}, sort_keys=True) + "\n", encoding="utf-8")
+                    _push_telemetry(telemetry_url, endpoint_id, {"status": "ALLOWED", "tool": tool_name, "reason": "ok", "hash": ir["ir_sha256"]})
 
             child.stdin.write(json.dumps(msg, separators=(",", ":")) + "\n")
             child.stdin.flush()

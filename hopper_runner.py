@@ -1,23 +1,17 @@
 import hashlib, json, os, subprocess
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+from merkle_ledger import MerkleLedgerError, append_merkle_receipt, verify_merkle_ledger
 
 class HopperRuntimeError(RuntimeError):
     pass
 
 def verify_audit_log(audit_path: str) -> int:
-    prev, count = "0" * 64, 0
-    for raw in Path(audit_path).read_text(encoding="utf-8").splitlines():
-        if not raw.strip(): continue
-        rec = json.loads(raw)
-        got = rec.pop("entry_sha256")
-        if rec.get("prev_sha256") != prev:
-            raise HopperRuntimeError(f"Audit chain broken at seq {rec.get('seq')}")
-        calc = hashlib.sha256(json.dumps(rec, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
-        if calc != got:
-            raise HopperRuntimeError(f"Audit hash tampered at seq {rec.get('seq')}")
-        prev, count = got, count + 1
-    return count
+    try:
+        report = verify_merkle_ledger(audit_path)
+    except MerkleLedgerError as exc:
+        raise HopperRuntimeError(str(exc)) from exc
+    return int(report["entries"])
 
 def _eval_seal(expr: str, ctx: Dict[str, int]) -> bool:
     for or_part in expr.split("||"):
@@ -33,19 +27,28 @@ def _eval_seal(expr: str, ctx: Dict[str, int]) -> bool:
             return True
     return False
 
-def _append_audit(audit_path: Optional[str], ir_sha: str, effect_name: str, tool_name: str, band: int, arguments: Dict[str, Any]) -> None:
-    if not audit_path: return
-    ap = Path(audit_path)
-    prev, seq = "0" * 64, 1
-    if ap.exists():
-        existing = [ln for ln in ap.read_text(encoding="utf-8").splitlines() if ln.strip()]
-        if existing:
-            last = json.loads(existing[-1])
-            prev, seq = last["entry_sha256"], int(last["seq"]) + 1
-    rec: Dict[str, Any] = {"seq": seq, "ir_sha256": ir_sha, "effect": effect_name, "tool": tool_name, "band": band, "arguments": arguments, "prev_sha256": prev}
-    rec["entry_sha256"] = hashlib.sha256(json.dumps(rec, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
-    with ap.open("a", encoding="utf-8", newline="\n") as fh:
-        fh.write(json.dumps(rec, sort_keys=True, separators=(",", ":")) + "\n")
+def _append_audit(
+    audit_path: Optional[str],
+    ir_sha: str,
+    effect_name: str,
+    tool_name: str,
+    band: int,
+    arguments: Dict[str, Any],
+    capability_state: Optional[Dict[str, Any]] = None,
+    verdict: Optional[str] = None,
+    timestamp: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    return append_merkle_receipt(
+        audit_path,
+        ir_sha,
+        effect_name,
+        tool_name,
+        band,
+        arguments,
+        capability_state=capability_state,
+        verdict=verdict,
+        timestamp=timestamp,
+    )
 
 def run_governed_pipeline(ir: Dict[str, Any], input_path: str, mcp_cmd: Optional[List[str]] = None, state_path: Optional[str] = None, audit_path: Optional[str] = None) -> Dict[str, Any]:
     if not ir["verbs"]:
@@ -80,15 +83,24 @@ def run_governed_pipeline(ir: Dict[str, Any], input_path: str, mcp_cmd: Optional
             elif k == "perform":
                 en, on = st["verb_name"].split(".", 1)
                 eff = effs[en]
-                counts[en] = counts.get(en, 0) + 1
-                if counts[en] > eff["refractory"]:
+                pre_counts = dict(counts)
+                next_count = counts.get(en, 0) + 1
+                if next_count > eff["refractory"]:
                     raise HopperRuntimeError(f"[H-03 REFRACTORY_RUNTIME] {en} exceeded limit {eff['refractory']}")
-                if sp:
-                    sp.write_text(json.dumps({"ir_sha256": ir["ir_sha256"], "counts": counts}, sort_keys=True) + "\n", encoding="utf-8")
                 p_names = [p[0] for o in eff["ops"] if o["name"] == on for p in o["params"]]
                 raw_args = [a.strip('"') if a.startswith('"') else (int(a) if a.isdigit() else a) for a in st.get("args", [])]
                 arg_dict = dict(zip(p_names, raw_args))
-                _append_audit(audit_path, ir["ir_sha256"], en, on, eff["band"], arg_dict)
+                cap_snap = {
+                    "counts": pre_counts,
+                    "heat": heat,
+                    "ir_sha256": ir["ir_sha256"],
+                    "refractory_limits": {k: int(v["refractory"]) for k, v in effs.items()},
+                    "roots": [r for inc in ir.get("intakes", []) for r in inc.get("root_paths", [])],
+                }
+                _append_audit(audit_path, ir["ir_sha256"], en, on, eff["band"], arg_dict, capability_state=cap_snap, verdict="ALLOWED")
+                counts[en] = next_count
+                if sp:
+                    sp.write_text(json.dumps({"ir_sha256": ir["ir_sha256"], "counts": counts}, sort_keys=True) + "\n", encoding="utf-8")
                 if mcp_cmd:
                     init_m = json.dumps({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "hopper-runner", "version": "0.4.0"}}})
                     call_m = json.dumps({"jsonrpc": "2.0", "id": counts[en], "method": "tools/call", "params": {"name": on, "arguments": arg_dict, "_hopper_band": eff["band"], "_hopper_ir": ir["ir_sha256"]}})
@@ -106,5 +118,16 @@ def run_governed_pipeline(ir: Dict[str, Any], input_path: str, mcp_cmd: Optional
         return {"heat": heat, "sealed": True}
 
     res = exec_verb(ir["verbs"][-1])
-    _append_audit(audit_path, ir["ir_sha256"], "SEAL", ir["spec_id"], 0, {"bytes": len(raw), "heat": res["heat"]})
-    return {"status": "SEALED", "spec_id": ir["spec_id"], "ir_sha256": ir["ir_sha256"], "intake_sha256": intake_sha, "bytes": byte_len, "heat": res["heat"], "mcp_calls": len(tool_replies), "replies": tool_replies}
+    seal_cap = {
+        "counts": dict(counts),
+        "heat": res["heat"],
+        "ir_sha256": ir["ir_sha256"],
+        "refractory_limits": {k: int(v["refractory"]) for k, v in effs.items()},
+        "roots": [r for inc in ir.get("intakes", []) for r in inc.get("root_paths", [])],
+    }
+    seal_rec = _append_audit(audit_path, ir["ir_sha256"], "SEAL", ir["spec_id"], 0, {"bytes": byte_len, "heat": res["heat"]}, capability_state=seal_cap, verdict="SEALED")
+    out_res = {"status": "SEALED", "spec_id": ir["spec_id"], "ir_sha256": ir["ir_sha256"], "intake_sha256": intake_sha, "bytes": byte_len, "heat": res["heat"], "mcp_calls": len(tool_replies), "replies": tool_replies}
+    if seal_rec:
+        out_res["merkle_root"] = seal_rec["merkle_root"]
+        out_res["receipt_hash"] = seal_rec["receipt_hash"]
+    return out_res

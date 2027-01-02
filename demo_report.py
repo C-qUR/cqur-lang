@@ -4,6 +4,7 @@ from bandpass_checker import verify_and_lower
 from hopper_runner import verify_audit_log
 from lexer import tokenize
 from mcp_proxy import run_mcp_proxy
+from merkle_ledger import verify_merkle_ledger
 from parser import Parser
 
 def run_demo(src_text: str) -> str:
@@ -49,17 +50,19 @@ def format_audit_report(audit_path: str) -> str:
     p = Path(audit_path)
     if not p.exists():
         raise FileNotFoundError(f"Audit log not found: {audit_path}")
-    res = verify_audit_log(str(p))
-    count = res[0] if isinstance(res, tuple) else int(res)
-    records = [json.loads(ln) for ln in p.read_text(encoding="utf-8").splitlines() if ln.strip()]
-    allowed = sum(1 for r in records if r.get("status") in ("ALLOWED", "SEALED"))
+    verified = verify_merkle_ledger(str(p))
+    count = int(verified["entries"])
+    records = verified["records"]
+    allowed = sum(1 for r in records if r.get("verdict", r.get("status")) in ("ALLOWED", "SEALED"))
     blocked = count - allowed
     lines = [
         f"=== C-qUR AUDIT REPORT ({p.name}) ===",
         f"Chain Integrity: AUDIT_OK ({count} entries verified)",
+        f"Merkle Root:     {verified['merkle_root']}",
         f"Summary:         {allowed} allowed/sealed | {blocked} blocked",
     ]
     for idx, r in enumerate(records, 1):
-        h = str(r.get("hash", r.get("entry_hash", "")))[:12]
-        lines.append(f"  #{idx} [{r.get('status')}] tool={r.get('tool', r.get('op', 'pipeline'))} hash={h}")
+        v = r.get("verdict", r.get("status", "UNKNOWN"))
+        h = str(r.get("receipt_hash", r.get("entry_sha256", "")))[:12]
+        lines.append(f"  #{idx} [{v}] tool={r.get('tool', r.get('op', 'pipeline'))} receipt={h}")
     return "\n".join(lines)

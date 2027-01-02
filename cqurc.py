@@ -10,8 +10,10 @@ from hopper_runner import HopperRuntimeError, run_governed_pipeline, verify_audi
 from lexer import LexerError, tokenize
 from mcp_bridge import emit_mcp_bridge
 from mcp_proxy import run_mcp_proxy
+from merkle_ledger import MerkleLedgerError, format_replay_report, replay_receipt, verify_merkle_ledger
 from parser import ParseError, Parser
 from redteam import run_redteam_gauntlet
+from shm_ipc import emit_c23_shm_monitor, format_shm_benchmark, run_shm_benchmark
 from verify import run_self_test
 
 VERSION = "0.9.7"
@@ -49,16 +51,21 @@ def main() -> int:
     ap.add_argument("--auto-guard", action="store_true", help="Auto-discover and wrap MCP client configs with C-qUR policies")
     ap.add_argument("--restore-mcp", action="store_true", help="Restore original MCP client configs from .bak backups")
     ap.add_argument("--config", metavar="MCP_JSON", help="Target specific MCP config JSON for --auto-guard / --restore-mcp")
-    ap.add_argument("--verify-audit", metavar="AUDIT_JSONL", help="Verify hash-chained JSONL audit log integrity")
+    ap.add_argument("--verify-audit", metavar="AUDIT_JSONL", help="Verify Merkle-chained JSONL audit log integrity")
+    ap.add_argument("--replay", metavar="LOG_OR_HASH", help="Offline Merkle ledger verification and pre-execution state replay")
+    ap.add_argument("--receipt", metavar="RECEIPT_HASH", help="Optional receipt hash/prefix to reconstruct with --replay")
+    ap.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output for --replay")
     ap.add_argument("--check", action="store_true", help="Verify H-01..H-05 invariants only")
     ap.add_argument("--self-test", action="store_true", help="Run built-in zero-trust deterministic self-verification suite")
     ap.add_argument("--redteam", action="store_true", help="Run live adversarial attack gauntlet against the MCP firewall")
     ap.add_argument("--bench", action="store_true", help="Run 3-tier speed benchmark (Compiler IR, MCP Firewall, Native C23)")
+    ap.add_argument("--bench-shm", action="store_true", help="Run Track B lock-free shared-memory IPC latency benchmark")
     ap.add_argument("--demo", action="store_true", help="Run live interactive demo showing allowed vs blocked MCP attacks")
     ap.add_argument("--audit-report", help="Print human-readable summary of a verified JSONL audit log")
     ap.add_argument("--ir", action="store_true", help="Emit canonical C-qUR-IR JSON")
     ap.add_argument("--explain", action="store_true", help="Print capability & provenance lineage")
     ap.add_argument("--emit-c", metavar="OUT_C", help="Write generated C23 source file")
+    ap.add_argument("--emit-shm-c", metavar="OUT_SHM_C", help="Write generated C23 lock-free SHM reference monitor source")
     ap.add_argument("--emit-mcp", metavar="OUT_PY", help="Write governed MCP JSON-RPC 2.0 bridge")
     ap.add_argument("--emit-blood", metavar="OUT_BLOOD", help="Write Blood algebraic-effect source file")
     ap.add_argument("--run", metavar="INPUT_FILE", help="Execute governed pipeline on INPUT_FILE")
@@ -93,11 +100,29 @@ def main() -> int:
 
     if args.verify_audit:
         try:
-            n = verify_audit_log(args.verify_audit)
-            print(f"AUDIT_OK: {args.verify_audit} (entries={n})")
+            rep = verify_merkle_ledger(args.verify_audit)
+            print(f"AUDIT_OK: {args.verify_audit} (entries={rep['entries']}, merkle_root={rep['merkle_root'][:16]})")
             return 0
-        except HopperRuntimeError as exc:
+        except (HopperRuntimeError, MerkleLedgerError) as exc:
             print(str(exc), file=sys.stderr); return 2
+
+    if args.replay:
+        policy_ir = None
+        if args.source or args.preset:
+            try:
+                p_src = _resolve_source(args.source, args.preset)
+                policy_ir = verify_and_lower(Parser(tokenize(p_src)).parse_program())
+            except (FileNotFoundError, LexerError, ParseError, InvariantError) as exc:
+                print(str(exc), file=sys.stderr); return 1
+        try:
+            rep = replay_receipt(args.replay, receipt_hash=args.receipt, policy_ir=policy_ir)
+        except MerkleLedgerError as exc:
+            print(f"[C-qUR-REPLAY-ERR] {exc}", file=sys.stderr); return 2
+        if args.as_json:
+            print(json.dumps(rep, indent=2, sort_keys=True))
+        else:
+            print(format_replay_report(rep))
+        return 0
 
     if args.status:
         cfgs = [Path(args.config)] if args.config else None
@@ -134,6 +159,13 @@ def main() -> int:
         print(run_benchmark(b_src, b_lbl))
         return 0
 
+    if args.bench_shm:
+        b_preset = args.preset if (args.preset or args.source) else "blender"
+        b_src = _resolve_source(args.source, b_preset)
+        b_lbl = f"preset:{b_preset}" if not args.source else str(args.source)
+        print(format_shm_benchmark(run_shm_benchmark(b_src, b_lbl)))
+        return 0
+
     if not args.source and not args.preset:
         ap.error("the following arguments are required: source (or --preset)")
 
@@ -168,6 +200,9 @@ def main() -> int:
     elif args.emit_mcp:
         Path(args.emit_mcp).write_text(emit_mcp_bridge(ir), encoding="utf-8")
         print(f"EMITTED_MCP: {args.emit_mcp} (IR-SHA256={ir['ir_sha256'][:12]})")
+    elif args.emit_shm_c:
+        Path(args.emit_shm_c).write_text(emit_c23_shm_monitor(ir), encoding="ascii")
+        print(f"EMITTED_SHM_C23: {args.emit_shm_c} (IR-SHA256={ir['ir_sha256'][:12]})")
     elif args.emit_c:
         Path(args.emit_c).write_text(emit_c23(ir), encoding="utf-8")
         print(f"EMITTED_C23: {args.emit_c} (IR-SHA256={ir['ir_sha256'][:12]})")
