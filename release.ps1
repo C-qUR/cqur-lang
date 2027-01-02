@@ -6,7 +6,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-Set-Location "C:\Users\cqhor\hopper-lang"
+Set-Location $PSScriptRoot
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
 Write-Host "=== [1/7] PRE-FLIGHT: 7-BIT ASCII & UNIT TESTS ===" -ForegroundColor Cyan
