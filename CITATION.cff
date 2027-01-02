@@ -2,10 +2,8 @@ cff-version: 1.2.0
 message: "If you use or adapt C-qUR (cqur-lang), its shared-memory reference monitor, or its Merkle replay ledger, please cite it using this metadata."
 title: "C-qUR (cqur-lang): Bounded Latent Autonomy, Sub-Microsecond Shared-Memory Mediation, and Offline Merkle Replay"
 authors:
-  - family-names: "Hornback"
-    given-names: "Caleb"
+  - name: "C-qUR"
     alias: "C-qUR"
-    orcid: "https://orcid.org/0009-0006-7374-5540"
 version: "1.2.1"
 date-released: "2027-01-02"
 license: "MIT"
