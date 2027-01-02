@@ -293,38 +293,46 @@ class MultiLaneShmMatrix:
         self.lanes: List[IsolatedShmLane] = []
 
     def start(self) -> "MultiLaneShmMatrix":
-        for lane_id in range(LANE_COUNT):
-            max_b = LANE_MAX_BANDS[lane_id]
-            try:
-                lane_ir = attenuate_ir(
-                    self.base_ir,
-                    max_band=max_b,
-                    child_spec_id=f"{self.base_ir['spec_id']}.lane{lane_id}",
-                )
-            except Exception:
-                lane_ir = self.base_ir
+        try:
+            for lane_id in range(LANE_COUNT):
+                max_b = LANE_MAX_BANDS[lane_id]
+                try:
+                    lane_ir = attenuate_ir(
+                        self.base_ir,
+                        max_band=max_b,
+                        child_spec_id=f"{self.base_ir['spec_id']}.lane{lane_id}",
+                    )
+                except Exception:
+                    lane_ir = self.base_ir
 
-            if self.use_c23_monitors:
-                mon = ShmPolicyMonitor(lane_ir, work_dir=(self.work_dir / f"lane{lane_id}") if self.work_dir else None)
-                bridge = mon.start()
-            else:
-                mon = None
-                bridge = ShmRingBridge(
-                    ir_sha256=lane_ir["ir_sha256"],
-                    create=True,
-                    backing_dir=(self.work_dir / f"lane{lane_id}") if self.work_dir else None,
-                )
+                lane_dir = (self.work_dir / f"lane{lane_id}") if self.work_dir else None
+                if lane_dir is not None:
+                    lane_dir.mkdir(parents=True, exist_ok=True)
 
-            self.lanes.append(
-                IsolatedShmLane(
-                    lane_id=lane_id,
-                    name=LANE_NAMES[lane_id],
-                    max_band=max_b,
-                    ir=lane_ir,
-                    bridge=bridge,
-                    monitor=mon,
+                if self.use_c23_monitors:
+                    mon = ShmPolicyMonitor(lane_ir, work_dir=lane_dir)
+                    bridge = mon.start()
+                else:
+                    mon = None
+                    bridge = ShmRingBridge(
+                        ir_sha256=lane_ir["ir_sha256"],
+                        create=True,
+                        backing_dir=lane_dir,
+                    )
+
+                self.lanes.append(
+                    IsolatedShmLane(
+                        lane_id=lane_id,
+                        name=LANE_NAMES[lane_id],
+                        max_band=max_b,
+                        ir=lane_ir,
+                        bridge=bridge,
+                        monitor=mon,
+                    )
                 )
-            )
+        except Exception:
+            self.stop()
+            raise
         return self
 
     def stop(self) -> None:
