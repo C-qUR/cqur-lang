@@ -27,19 +27,40 @@ Extracted directly from `lexer.py`, `parser.py`, `bandpass_checker.py`, `seal_co
 
 ---
 
-## 3. Track B: Lock-Free Shared-Memory IPC Bridge (`cqurc --bench-shm`, `preset:blender`)
+## 3. Track B: Lock-Free Shared-Memory IPC Bridge (`cqurc --bench-shm`)
 
 Cross-platform zero-copy SPSC ring buffer (`33,152` bytes, 64 power-of-two slots, 64-byte cache-line isolated indices; Windows `CreateFileMapping`/`OpenFileMappingA` and POSIX `open`/`mmap` + C23 acquire/release atomics).
 
-Policy: `Examples.BlenderGuard.v1` | `IR-SHA256: 4f2e17f2b875074b`
+### 3.1 Multi-Preset Latency & `p99` Tail Distribution
 
-| Transport Tier | Workload | Latency | Throughput | Gain vs Live Stdio (`62.35 us`) | Gain vs Ref Stdio (`47.15 us`) |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **1. Stdio Proxy Baseline** | 1,000 JSON-RPC calls over pipes | **62.35 us** / op | 16,038 ops/sec | 1.0x | 0.76x |
-| **2. Python <-> C23 SHM IPC** | 10,000 round-trips (capability + refractory) | **0.725 us** (`725.3 ns`) / op | 1,378,816 ops/sec | **86.0x** | **65.0x** |
-| **3. Python <-> C23 SHM + Path** | 10,000 round-trips (+ `_fullpath` root check) | **1.117 us** (`1,117.1 ns`) / op | 895,191 ops/sec | **55.8x** | **42.2x** |
-| **4. C23 <-> C23 SHM IPC** | 100,000 cross-process round-trips (cap + ref) | **153.26 ns** mean (`p50=100 ns`, `p95=200 ns`) | 6,524,775 ops/sec | **406.8x** | **307.6x** |
-| **5. C23 <-> C23 SHM + Path** | 100,000 cross-process round-trips (+ root check) | **295.81 ns** mean (`p50=200 ns`, `p95=300 ns`) | 3,380,503 ops/sec | **210.8x** | **159.4x** |
+**Preset A:** `preset:blender` (`Examples.BlenderGuard.v1` | `IR-SHA256: 4f2e17f2b875074b`)
+
+| Transport Tier | Workload | Mean | `p50` | `p95` | `p99` | Throughput | Gain vs Live Stdio (`60.45 us`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **1. Stdio Proxy Baseline** | 1,000 JSON-RPC calls | `60.45 us` | -- | -- | -- | 16,541 ops/sec | 1.0x |
+| **2. Python <-> C23 SHM IPC** | 10,000 round-trips (cap + ref) | `963.7 ns` | `800 ns` | `1,300 ns` | **`1,600 ns`** | 1,037,657 ops/sec | **62.7x** |
+| **3. Python <-> C23 SHM + Path** | 10,000 round-trips (+ root check) | `1,163.4 ns` | `1,000 ns` | `1,500 ns` | **`2,000 ns`** | 859,579 ops/sec | **52.0x** |
+| **4. C23 <-> C23 SHM IPC** | 100,000 round-trips (cap + ref) | `155.54 ns` | `100 ns` | `200 ns` | **`200 ns`** | 6,429,256 ops/sec | **388.6x** |
+| **5. C23 <-> C23 SHM + Path** | 100,000 round-trips (+ root check) | `290.92 ns` | `200 ns` | `300 ns` | **`400 ns`** | 3,437,371 ops/sec | **207.8x** |
+
+**Preset B:** `preset:mcp` (`Examples.McpPipeline.v1` | `IR-SHA256: daa00cf32724f68f`)
+
+| Transport Tier | Workload | Mean | `p50` | `p95` | `p99` | Throughput | Gain vs Live Stdio (`61.64 us`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **1. Stdio Proxy Baseline** | 1,000 JSON-RPC calls | `61.64 us` | -- | -- | -- | 16,222 ops/sec | 1.0x |
+| **2. Python <-> C23 SHM IPC** | 10,000 round-trips (cap + ref) | `865.4 ns` | `700 ns` | `800 ns` | **`900 ns`** | 1,155,522 ops/sec | **71.3x** |
+| **3. Python <-> C23 SHM + Path** | 10,000 round-trips (+ root check) | `1,106.2 ns` | `1,000 ns` | `1,000 ns` | **`1,200 ns`** | 904,028 ops/sec | **55.7x** |
+| **4. C23 <-> C23 SHM IPC** | 100,000 round-trips (cap + ref) | `142.95 ns` | `100 ns` | `200 ns` | **`200 ns`** | 6,995,502 ops/sec | **431.2x** |
+| **5. C23 <-> C23 SHM + Path** | 100,000 round-trips (+ root check) | `284.26 ns` | `200 ns` | `300 ns` | **`300 ns`** | 3,517,919 ops/sec | **216.8x** |
+
+### 3.2 Hostile SHM Producer Fuzzing & Fail-Closed Hardening (`test_shm_ipc.py`)
+
+- Un-terminated `tool_name[64]` (`tool_len=64` and `tool_len=63`, missing NUL) with `FLAG_WITH_RECEIPT`: rejected with `DECISION_DENY_CANONICAL` (`H-01_CANONICAL_DENY`), zero buffer over-read (local stack snapshot + bounded `%.*s`).
+- Un-terminated `path_arg[256]` (`path_len=256` and `path_len=255`, missing NUL) with `FLAG_HAS_PATH`: rejected with `DECISION_DENY_CANONICAL` (`H-01_PATH_UNTERMINATED`); monitor stays healthy for subsequent valid requests.
+- Out-of-bounds `req_head` jump (`req_tail + 1000 > CQUR_RING_SLOTS`): monitor sets `ring_fault=1`, emits `DECISION_DENY_RING_FAULT` (`H-00_RING_CORRUPT`), exits cleanly with code `5` (no infinite spin), and host `validate_header()` raises `ShmIpcError`.
+- Out-of-bounds `resp_tail` corruption (`resp_head - 500`): monitor sets `ring_fault=1`, exits cleanly with code `5`.
+- Mismatched `ir_sha256` handshake at startup: monitor rejects handshake with `ring_fault=1`, exit code `6` (`SHM_IR_MISMATCH`); host `wait_monitor_ready()` fails fast with `ShmIpcError`.
+- Mid-session `ir_sha256` tampering: monitor emits `DECISION_DENY_RING_FAULT` (`H-00_IR_MISMATCH`), sets `ring_fault=1`, exits with code `6`; host `validate_header()` raises `ShmIpcError`.
 
 ---
 

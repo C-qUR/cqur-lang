@@ -46,6 +46,7 @@ DECISION_DENY_ROOT_ESCAPE = 2
 DECISION_DENY_REFRACTORY = 3
 DECISION_DENY_CANONICAL = 4
 DECISION_DENY_BAND = 5
+DECISION_DENY_RING_FAULT = 6
 
 DECISION_NAMES = {
     DECISION_ALLOW: "ALLOW",
@@ -54,6 +55,7 @@ DECISION_NAMES = {
     DECISION_DENY_REFRACTORY: "DENY_REFRACTORY",
     DECISION_DENY_CANONICAL: "DENY_CANONICAL",
     DECISION_DENY_BAND: "DENY_BAND",
+    DECISION_DENY_RING_FAULT: "DENY_RING_FAULT",
 }
 
 
@@ -73,7 +75,7 @@ class CqurShmHeader(ctypes.Structure):
         ("resp_slot_size", ctypes.c_uint32),
         ("monitor_ready", ctypes.c_uint32),
         ("shutdown_flag", ctypes.c_uint32),
-        ("pad0", ctypes.c_uint32),
+        ("ring_fault", ctypes.c_uint32),
         ("total_requests", ctypes.c_uint64),
         ("total_denied", ctypes.c_uint64),
         ("pad1", ctypes.c_uint8 * 16),
@@ -160,6 +162,7 @@ class ShmRingBridge:
         self._region: Optional[CqurShmRegion] = None
         self._seq: int = 0
         self._closed = False
+        self._expected_ir_sha256: str = ir_sha256
 
         if self.is_windows:
             self.shm_name = shm_name or f"Local\\{token}"
@@ -208,14 +211,43 @@ class ShmRingBridge:
         assert self._region is not None
         return self._region.header
 
+    def validate_header(self, check_ir: bool = True) -> None:
+        """Fail-closed validation of SHM ABI, monotonic ring indices, and IR handshake."""
+        assert self._region is not None
+        hdr = self._region.header
+        if (
+            hdr.magic != CQUR_SHM_MAGIC
+            or hdr.version != CQUR_SHM_VERSION
+            or hdr.ring_slots != CQUR_RING_SLOTS
+            or hdr.req_slot_size != ctypes.sizeof(CqurReqSlot)
+            or hdr.resp_slot_size != ctypes.sizeof(CqurRespSlot)
+        ):
+            raise ShmIpcError("SHM_ABI_MISMATCH: corrupted ring header metadata")
+        if hdr.ring_fault != 0:
+            raise ShmIpcError("SHM_RING_FAULT: monitor signaled fail-closed fault")
+        pending_req = (hdr.req_head - hdr.req_tail) & 0xFFFFFFFF
+        if pending_req > CQUR_RING_SLOTS:
+            raise ShmIpcError(f"SHM_RING_CORRUPT: out-of-bounds request ring delta ({pending_req})")
+        pending_resp = (hdr.resp_head - hdr.resp_tail) & 0xFFFFFFFF
+        if pending_resp > CQUR_RING_SLOTS:
+            raise ShmIpcError(f"SHM_RING_CORRUPT: out-of-bounds response ring delta ({pending_resp})")
+        if check_ir and self._expected_ir_sha256:
+            exp = self._expected_ir_sha256.encode("ascii")[:64]
+            got = bytes(hdr.ir_sha256)
+            if got != exp:
+                raise ShmIpcError("SHM_IR_MISMATCH: policy ir_sha256 handshake tampered")
+
     def wait_monitor_ready(self, timeout_s: float = 5.0) -> None:
         assert self._region is not None
         deadline = time.perf_counter() + timeout_s
         hdr = self._region.header
         while hdr.monitor_ready == 0:
+            if hdr.ring_fault != 0:
+                raise ShmIpcError("SHM_STARTUP_FAULT: monitor rejected ABI or ir_sha256 handshake")
             if time.perf_counter() > deadline:
                 raise ShmIpcError("Timed out waiting for C23 SHM monitor readiness")
             time.sleep(0.0005)
+        self.validate_header(check_ir=True)
 
     def submit_and_wait(
         self,
@@ -227,11 +259,14 @@ class ShmRingBridge:
         timeout_s: float = 5.0,
     ) -> Dict[str, Any]:
         assert self._region is not None
+        self.validate_header(check_ir=True)
         hdr = self._region.header
         head = hdr.req_head
-        if (head - hdr.req_tail) >= CQUR_RING_SLOTS:
+        if ((head - hdr.req_tail) & 0xFFFFFFFF) >= CQUR_RING_SLOTS:
             deadline = time.perf_counter() + timeout_s
-            while (head - hdr.req_tail) >= CQUR_RING_SLOTS:
+            while ((head - hdr.req_tail) & 0xFFFFFFFF) >= CQUR_RING_SLOTS:
+                if hdr.ring_fault != 0 or hdr.shutdown_flag != 0:
+                    raise ShmIpcError("SHM_RING_FAULT: monitor halted during backpressure")
                 if time.perf_counter() > deadline:
                     raise ShmIpcError("SHM request ring buffer full (backpressure timeout)")
 
@@ -283,8 +318,11 @@ class ShmRingBridge:
             spins = 0
             while hdr.resp_head == rtail:
                 spins += 1
-                if (spins & 0x3FFF) == 0 and time.perf_counter() > deadline:
-                    raise ShmIpcError(f"Timed out waiting for C23 SHM verdict (seq={seq})")
+                if (spins & 0x3FF) == 0:
+                    if hdr.ring_fault != 0:
+                        raise ShmIpcError("SHM_RING_FAULT: monitor faulted while awaiting verdict")
+                    if time.perf_counter() > deadline:
+                        raise ShmIpcError(f"Timed out waiting for C23 SHM verdict (seq={seq})")
 
         rslot = self._region.resp_ring[rtail & CQUR_RING_MASK]
         out = {
@@ -420,6 +458,15 @@ def _extract_ir_policy(ir: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], List[s
 
 
 _C23_SHM_HEADER = r"""/* Generated by cqurc Track B | Lock-Free Shared-Memory C23 Reference Monitor */
+#if !defined(_WIN32)
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#ifndef _XOPEN_SOURCE
+#define _XOPEN_SOURCE 700
+#endif
+#endif
+
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -431,6 +478,9 @@ _C23_SHM_HEADER = r"""/* Generated by cqurc Track B | Lock-Free Shared-Memory C2
 #else
 #include <fcntl.h>
 #include <limits.h>
+#ifndef PATH_MAX
+#define PATH_MAX 4096
+#endif
 #include <stdatomic.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -472,6 +522,7 @@ _C23_SHM_HEADER = r"""/* Generated by cqurc Track B | Lock-Free Shared-Memory C2
 #define DECISION_DENY_REFRACTORY   3u
 #define DECISION_DENY_CANONICAL    4u
 #define DECISION_DENY_BAND         5u
+#define DECISION_DENY_RING_FAULT   6u
 
 typedef struct {
     uint32_t magic;
@@ -481,7 +532,7 @@ typedef struct {
     uint32_t resp_slot_size;
     uint32_t monitor_ready;
     uint32_t shutdown_flag;
-    uint32_t pad0;
+    uint32_t ring_fault;
     uint64_t total_requests;
     uint64_t total_denied;
     uint8_t  pad1[16];
@@ -601,15 +652,83 @@ static void cqur_close_shm(cqur_shm_region_t* ptr, HANDLE h) {
     if (h) CloseHandle(h);
 }
 #else
-static void cqur_sha256_64(const uint8_t* data, size_t len, char out[64]) {
-    uint64_t h1 = 14695981039346656037ull, h2 = 1099511628211ull;
-    for (size_t i = 0; i < len; ++i) {
-        h1 ^= (uint64_t)data[i]; h1 *= 1099511628211ull;
-        h2 ^= (uint64_t)(data[i] ^ 0x5Au); h2 *= 14695981039346656037ull;
+static inline uint32_t cqur_rotr32(uint32_t x, uint32_t n) {
+    return (x >> n) | (x << (32u - n));
+}
+
+static void cqur_sha256_transform(uint32_t state[8], const uint8_t block[64]) {
+    static const uint32_t K[64] = {
+        0x428a2f98u,0x71374491u,0xb5c0fbcfu,0xe9b5dba5u,0x3956c25bu,0x59f111f1u,0x923f82a4u,0xab1c5ed5u,
+        0xd807aa98u,0x12835b01u,0x243185beu,0x550c7dc3u,0x72be5d74u,0x80deb1feu,0x9bdc06a7u,0xc19bf174u,
+        0xe49b69c1u,0xefbe4786u,0x0fc19dc6u,0x240ca1ccu,0x2de92c6fu,0x4a7484aau,0x5cb0a9dcu,0x76f988dau,
+        0x983e5152u,0xa831c66du,0xb00327c8u,0xbf597fc7u,0xc6e00bf3u,0xd5a79147u,0x06ca6351u,0x14292967u,
+        0x27b70a85u,0x2e1b2138u,0x4d2c6dfcu,0x53380d13u,0x650a7354u,0x766a0abbu,0x81c2c92eu,0x92722c85u,
+        0xa2bfe8a1u,0xa81a664bu,0xc24b8b70u,0xc76c51a3u,0xd192e819u,0xd6990624u,0xf40e3585u,0x106aa070u,
+        0x19a4c116u,0x1e376c08u,0x2748774cu,0x34b0bcb5u,0x391c0cb3u,0x4ed8aa4au,0x5b9cca4fu,0x682e6ff3u,
+        0x748f82eeu,0x78a5636fu,0x84c87814u,0x8cc70208u,0x90befffau,0xa4506cebu,0xbef9a3f7u,0xc67178f2u
+    };
+    uint32_t w[64];
+    for (int i = 0; i < 16; ++i) {
+        w[i] = ((uint32_t)block[i * 4] << 24) |
+               ((uint32_t)block[i * 4 + 1] << 16) |
+               ((uint32_t)block[i * 4 + 2] << 8) |
+               ((uint32_t)block[i * 4 + 3]);
     }
-    snprintf(out, 64, "%016llx%016llx%016llx%015llx",
-             (unsigned long long)h1, (unsigned long long)h2,
-             (unsigned long long)(h1 ^ h2), (unsigned long long)(h1 + h2));
+    for (int i = 16; i < 64; ++i) {
+        uint32_t s0 = cqur_rotr32(w[i - 15], 7u) ^ cqur_rotr32(w[i - 15], 18u) ^ (w[i - 15] >> 3);
+        uint32_t s1 = cqur_rotr32(w[i - 2], 17u) ^ cqur_rotr32(w[i - 2], 19u) ^ (w[i - 2] >> 10);
+        w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+    }
+    uint32_t a = state[0], b = state[1], c = state[2], d = state[3];
+    uint32_t e = state[4], f = state[5], g = state[6], h = state[7];
+    for (int i = 0; i < 64; ++i) {
+        uint32_t S1 = cqur_rotr32(e, 6u) ^ cqur_rotr32(e, 11u) ^ cqur_rotr32(e, 25u);
+        uint32_t ch = (e & f) ^ ((~e) & g);
+        uint32_t t1 = h + S1 + ch + K[i] + w[i];
+        uint32_t S0 = cqur_rotr32(a, 2u) ^ cqur_rotr32(a, 13u) ^ cqur_rotr32(a, 22u);
+        uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
+        uint32_t t2 = S0 + maj;
+        h = g; g = f; f = e; e = d + t1;
+        d = c; c = b; b = a; a = t1 + t2;
+    }
+    state[0] += a; state[1] += b; state[2] += c; state[3] += d;
+    state[4] += e; state[5] += f; state[6] += g; state[7] += h;
+}
+
+static void cqur_sha256_64(const uint8_t* data, size_t len, char out[64]) {
+    uint32_t state[8] = {
+        0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u, 0xa54ff53au,
+        0x510e527fu, 0x9b05688cu, 0x1f83d9abu, 0x5be0cd19u
+    };
+    uint8_t buf[64];
+    size_t pos = 0;
+    for (size_t i = 0; i < len; ++i) {
+        buf[pos++] = data[i];
+        if (pos == 64u) {
+            cqur_sha256_transform(state, buf);
+            pos = 0u;
+        }
+    }
+    buf[pos++] = 0x80u;
+    if (pos > 56u) {
+        while (pos < 64u) buf[pos++] = 0u;
+        cqur_sha256_transform(state, buf);
+        pos = 0u;
+    }
+    while (pos < 56u) buf[pos++] = 0u;
+    uint64_t bitlen = (uint64_t)len * 8ull;
+    for (int i = 0; i < 8; ++i) {
+        buf[56 + i] = (uint8_t)((bitlen >> (56 - i * 8)) & 0xFFu);
+    }
+    cqur_sha256_transform(state, buf);
+    static const char hex[] = "0123456789abcdef";
+    for (int i = 0; i < 8; ++i) {
+        for (int j = 0; j < 4; ++j) {
+            uint8_t byte = (uint8_t)((state[i] >> (24 - j * 8)) & 0xFFu);
+            out[(i * 4 + j) * 2]     = hex[(byte >> 4) & 0xFu];
+            out[(i * 4 + j) * 2 + 1] = hex[byte & 0xFu];
+        }
+    }
 }
 
 static bool cqur_normalize_posix(const char* in_path, char out[PATH_MAX]) {
@@ -705,6 +824,40 @@ static bool cqur_path_has_no_nul(const char* buf, uint32_t declared_len, uint32_
     }
     return buf[declared_len] == '\0';
 }
+
+static bool cqur_header_abi_valid(const cqur_shm_header_t* hdr) {
+    return hdr->magic == CQUR_SHM_MAGIC
+        && hdr->version == CQUR_SHM_VERSION
+        && hdr->ring_slots == CQUR_RING_SLOTS
+        && hdr->req_slot_size == sizeof(cqur_req_slot_t)
+        && hdr->resp_slot_size == sizeof(cqur_resp_slot_t);
+}
+
+static void cqur_emit_fault(
+    cqur_shm_region_t* reg,
+    uint32_t* resp_head,
+    uint64_t seq_id,
+    const char* fault_reason
+) {
+    uint32_t obs_rtail = CQUR_LOAD_ACQ32(&reg->header.resp_tail);
+    if ((uint32_t)(*resp_head - obs_rtail) < CQUR_RING_SLOTS) {
+        cqur_resp_slot_t* resp = &reg->resp_ring[(*resp_head) & CQUR_RING_MASK];
+        resp->seq_id = seq_id;
+        resp->decision = DECISION_DENY_RING_FAULT;
+        resp->band = 0xFFFFFFFFu;
+        resp->remaining_refractory = 0u;
+        resp->heat = 0u;
+        resp->monitor_ns = 0ull;
+        resp->receipt_sha256[0] = '\0';
+        strncpy(resp->reason, fault_reason, CQUR_REASON_MAX - 1u);
+        resp->reason[CQUR_REASON_MAX - 1u] = '\0';
+        *resp_head += 1u;
+        CQUR_STORE_REL32(&reg->header.resp_head, *resp_head);
+    }
+    reg->header.total_denied += 1ull;
+    CQUR_STORE_REL32(&reg->header.ring_fault, 1u);
+    CQUR_STORE_REL32(&reg->header.shutdown_flag, 1u);
+}
 """
 
 
@@ -768,8 +921,43 @@ def emit_c23_shm_monitor(ir: Dict[str, Any]) -> str:
         "    char canon_roots[CQUR_ROOT_COUNT > 0 ? CQUR_ROOT_COUNT : 1][PATH_MAX];",
         "#endif",
         "    if (!reg) { fprintf(stderr, \"SHM_OPEN_FAILED\\n\"); return 3; }",
-        "    if (reg->header.magic != CQUR_SHM_MAGIC || reg->header.version != CQUR_SHM_VERSION) {",
-        "        fprintf(stderr, \"SHM_ABI_MISMATCH\\n\"); return 4;",
+        "    if (!cqur_header_abi_valid(&reg->header)) {",
+        "        CQUR_STORE_REL32(&reg->header.ring_fault, 1u);",
+        "        CQUR_STORE_REL32(&reg->header.shutdown_flag, 1u);",
+        "        fprintf(stderr, \"SHM_ABI_MISMATCH\\n\");",
+        "#if defined(_WIN32)",
+        "        cqur_close_shm(reg, shm_handle);",
+        "#else",
+        "        cqur_close_shm(reg, shm_fd);",
+        "#endif",
+        "        return 4;",
+        "    }",
+        "    if (reg->header.ir_sha256[0] != '\\0' && memcmp(reg->header.ir_sha256, CQUR_IR_SHA256, 64u) != 0) {",
+        "        CQUR_STORE_REL32(&reg->header.ring_fault, 1u);",
+        "        CQUR_STORE_REL32(&reg->header.shutdown_flag, 1u);",
+        "        fprintf(stderr, \"SHM_IR_MISMATCH\\n\");",
+        "#if defined(_WIN32)",
+        "        cqur_close_shm(reg, shm_handle);",
+        "#else",
+        "        cqur_close_shm(reg, shm_fd);",
+        "#endif",
+        "        return 6;",
+        "    }",
+        "    uint32_t init_req_head = CQUR_LOAD_ACQ32(&reg->header.req_head);",
+        "    uint32_t init_req_tail = CQUR_LOAD_ACQ32(&reg->header.req_tail);",
+        "    uint32_t init_resp_head = CQUR_LOAD_ACQ32(&reg->header.resp_head);",
+        "    uint32_t init_resp_tail = CQUR_LOAD_ACQ32(&reg->header.resp_tail);",
+        "    if ((uint32_t)(init_req_head - init_req_tail) > CQUR_RING_SLOTS ||",
+        "        (uint32_t)(init_resp_head - init_resp_tail) > CQUR_RING_SLOTS) {",
+        "        CQUR_STORE_REL32(&reg->header.ring_fault, 1u);",
+        "        CQUR_STORE_REL32(&reg->header.shutdown_flag, 1u);",
+        "        fprintf(stderr, \"SHM_RING_CORRUPT\\n\");",
+        "#if defined(_WIN32)",
+        "        cqur_close_shm(reg, shm_handle);",
+        "#else",
+        "        cqur_close_shm(reg, shm_fd);",
+        "#endif",
+        "        return 5;",
         "    }",
         "",
         "    size_t canon_root_lens[CQUR_ROOT_COUNT > 0 ? CQUR_ROOT_COUNT : 1];",
@@ -783,36 +971,66 @@ def emit_c23_shm_monitor(ir: Dict[str, Any]) -> str:
         "    uint32_t effect_counts[CQUR_EFFECT_COUNT];",
         "    memset(effect_counts, 0, sizeof(effect_counts));",
         "    uint32_t heat = 10u;",
+        "    int exit_code = 0;",
         "",
         "    memcpy(reg->header.ir_sha256, CQUR_IR_SHA256, 64u);",
         "    CQUR_STORE_REL32(&reg->header.monitor_ready, 1u);",
         "",
-        "    uint32_t req_tail = CQUR_LOAD_ACQ32(&reg->header.req_tail);",
-        "    uint32_t resp_head = CQUR_LOAD_ACQ32(&reg->header.resp_head);",
+        "    uint32_t req_tail = init_req_tail;",
+        "    uint32_t resp_head = init_resp_head;",
         "",
         "    while (CQUR_LOAD_ACQ32(&reg->header.shutdown_flag) == 0u) {",
+        "        if (!cqur_header_abi_valid(&reg->header) || CQUR_LOAD_ACQ32(&reg->header.ring_fault) != 0u) {",
+        '            cqur_emit_fault(reg, &resp_head, 0ull, "H-00_ABI_FAULT");',
+        "            exit_code = 4;",
+        "            break;",
+        "        }",
+        "        if (memcmp(reg->header.ir_sha256, CQUR_IR_SHA256, 64u) != 0) {",
+        '            cqur_emit_fault(reg, &resp_head, 0ull, "H-00_IR_MISMATCH");',
+        "            exit_code = 6;",
+        "            break;",
+        "        }",
         "        uint32_t req_head = CQUR_LOAD_ACQ32(&reg->header.req_head);",
+        "        uint32_t obs_req_tail = CQUR_LOAD_ACQ32(&reg->header.req_tail);",
+        "        uint32_t obs_resp_head = CQUR_LOAD_ACQ32(&reg->header.resp_head);",
+        "        uint32_t obs_resp_tail = CQUR_LOAD_ACQ32(&reg->header.resp_tail);",
+        "        if (obs_req_tail != req_tail || obs_resp_head != resp_head ||",
+        "            (uint32_t)(req_head - req_tail) > CQUR_RING_SLOTS ||",
+        "            (uint32_t)(resp_head - obs_resp_tail) > CQUR_RING_SLOTS) {",
+        '            cqur_emit_fault(reg, &resp_head, 0ull, "H-00_RING_CORRUPT");',
+        "            exit_code = 5;",
+        "            break;",
+        "        }",
         "        if (req_head == req_tail) {",
         "            CQUR_PAUSE();",
         "            continue;",
         "        }",
         "",
+        "        /* Snapshot request slot locally to defeat TOCTOU and unterminated reads */",
         "        cqur_req_slot_t* req = &reg->req_ring[req_tail & CQUR_RING_MASK];",
-        "        uint64_t t_start = (req->flags & FLAG_WITH_RECEIPT) ? cqur_now_ns() : 0ull;",
+        "        uint64_t seq_id = req->seq_id;",
+        "        uint32_t flags = req->flags;",
+        "        uint32_t tlen = req->tool_len;",
+        "        uint32_t plen = req->path_len;",
+        "        char local_tool[CQUR_TOOL_MAX];",
+        "        char local_path[CQUR_PATH_MAX];",
+        "        memcpy(local_tool, req->tool_name, CQUR_TOOL_MAX);",
+        "        memcpy(local_path, req->path_arg, CQUR_PATH_MAX);",
+        "        uint64_t t_start = (flags & FLAG_WITH_RECEIPT) ? cqur_now_ns() : 0ull;",
         "",
         "        uint32_t decision = DECISION_ALLOW;",
         "        uint32_t band = 0xFFFFFFFFu;",
         "        uint32_t rem_ref = 0u;",
         '        const char* reason = "ALLOW";',
         "",
-        "        if (!cqur_is_canonical_ascii(req->tool_name, req->tool_len, CQUR_TOOL_MAX)) {",
+        "        if (!cqur_is_canonical_ascii(local_tool, tlen, CQUR_TOOL_MAX)) {",
         "            decision = DECISION_DENY_CANONICAL;",
         '            reason = "H-01_CANONICAL_DENY";',
         "        } else {",
         "            const cqur_policy_entry_t* matched = NULL;",
         "            for (uint32_t i = 0; i < CQUR_POLICY_COUNT; ++i) {",
-        "                if (CQUR_POLICY_TABLE[i].tool_len == req->tool_len &&",
-        "                    memcmp(CQUR_POLICY_TABLE[i].tool_name, req->tool_name, req->tool_len) == 0) {",
+        "                if (CQUR_POLICY_TABLE[i].tool_len == tlen &&",
+        "                    memcmp(CQUR_POLICY_TABLE[i].tool_name, local_tool, tlen) == 0) {",
         "                    matched = &CQUR_POLICY_TABLE[i];",
         "                    break;",
         "                }",
@@ -822,14 +1040,17 @@ def emit_c23_shm_monitor(ir: Dict[str, Any]) -> str:
         '                reason = "H-01_H02_DENIED";',
         "            } else {",
         "                band = matched->band;",
-        "                if ((req->flags & FLAG_HAS_PATH) != 0u) {",
-        "                    if (!cqur_path_has_no_nul(req->path_arg, req->path_len, CQUR_PATH_MAX)) {",
+        "                if ((flags & FLAG_HAS_PATH) != 0u) {",
+        "                    if (plen >= CQUR_PATH_MAX || local_path[plen] != '\\0') {",
+        "                        decision = DECISION_DENY_CANONICAL;",
+        '                        reason = "H-01_PATH_UNTERMINATED";',
+        "                    } else if (!cqur_path_has_no_nul(local_path, plen, CQUR_PATH_MAX)) {",
         "                        decision = DECISION_DENY_ROOT_ESCAPE;",
         '                        reason = "H-02_NULL_BYTE";',
         "                    } else if (active_roots > 0u) {",
         "                        bool inside = false;",
         "                        for (uint32_t r = 0; r < active_roots; ++r) {",
-        "                            if (cqur_path_within_canonical_root(req->path_arg, canon_roots[r], canon_root_lens[r])) {",
+        "                            if (cqur_path_within_canonical_root(local_path, canon_roots[r], canon_root_lens[r])) {",
         "                                inside = true; break;",
         "                            }",
         "                        }",
@@ -841,7 +1062,7 @@ def emit_c23_shm_monitor(ir: Dict[str, Any]) -> str:
         "                }",
         "                if (decision == DECISION_ALLOW) {",
         "                    uint32_t eidx = matched->effect_idx;",
-        "                    if ((req->flags & FLAG_PATH_CHECK_ONLY) != 0u) {",
+        "                    if ((flags & FLAG_PATH_CHECK_ONLY) != 0u) {",
         "                        rem_ref = (matched->refractory > effect_counts[eidx]) ? (matched->refractory - effect_counts[eidx]) : 0u;",
         "                    } else {",
         "                        uint32_t used = effect_counts[eidx] + 1u;",
@@ -859,22 +1080,34 @@ def emit_c23_shm_monitor(ir: Dict[str, Any]) -> str:
         "            }",
         "        }",
         "",
-        "        /* Wait until response ring has free space */",
-        "        while ((resp_head - CQUR_LOAD_ACQ32(&reg->header.resp_tail)) >= CQUR_RING_SLOTS) {",
-        "            if (CQUR_LOAD_ACQ32(&reg->header.shutdown_flag) != 0u) break;",
+        "        /* Wait until response ring has free space, failing closed on corruption */",
+        "        while (true) {",
+        "            uint32_t rt_now = CQUR_LOAD_ACQ32(&reg->header.resp_tail);",
+        "            uint32_t pending_r = (uint32_t)(resp_head - rt_now);",
+        "            if (pending_r > CQUR_RING_SLOTS) {",
+        '                cqur_emit_fault(reg, &resp_head, seq_id, "H-00_RING_CORRUPT");',
+        "                exit_code = 5;",
+        "                goto monitor_exit;",
+        "            }",
+        "            if (pending_r < CQUR_RING_SLOTS) break;",
+        "            if (CQUR_LOAD_ACQ32(&reg->header.shutdown_flag) != 0u ||",
+        "                CQUR_LOAD_ACQ32(&reg->header.ring_fault) != 0u) {",
+        "                goto monitor_exit;",
+        "            }",
         "            CQUR_PAUSE();",
         "        }",
         "",
         "        cqur_resp_slot_t* resp = &reg->resp_ring[resp_head & CQUR_RING_MASK];",
-        "        resp->seq_id = req->seq_id;",
+        "        resp->seq_id = seq_id;",
         "        resp->decision = decision;",
         "        resp->band = band;",
         "        resp->remaining_refractory = rem_ref;",
         "        resp->heat = heat;",
-        "        if ((req->flags & FLAG_WITH_RECEIPT) != 0u) {",
+        "        if ((flags & FLAG_WITH_RECEIPT) != 0u) {",
         "            uint8_t digest_in[160];",
-        "            int n = snprintf((char*)digest_in, sizeof(digest_in), \"%llu|%u|%s|%s\",",
-        "                             (unsigned long long)req->seq_id, decision, req->tool_name, reason);",
+        "            int safe_tlen = (int)((tlen < CQUR_TOOL_MAX) ? tlen : (CQUR_TOOL_MAX - 1u));",
+        "            int n = snprintf((char*)digest_in, sizeof(digest_in), \"%llu|%u|%.*s|%s\",",
+        "                             (unsigned long long)seq_id, decision, safe_tlen, local_tool, reason);",
         "            if (n > 0) cqur_sha256_64(digest_in, (size_t)n, resp->receipt_sha256);",
         "            resp->monitor_ns = cqur_now_ns() - t_start;",
         "        } else {",
@@ -893,12 +1126,13 @@ def emit_c23_shm_monitor(ir: Dict[str, Any]) -> str:
         "        CQUR_STORE_REL32(&reg->header.resp_head, resp_head);",
         "    }",
         "",
+        "monitor_exit:",
         "#if defined(_WIN32)",
         "    cqur_close_shm(reg, shm_handle);",
         "#else",
         "    cqur_close_shm(reg, shm_fd);",
         "#endif",
-        "    return 0;",
+        "    return exit_code;",
         "}",
     ])
     return "\n".join(lines) + "\n"
@@ -1217,35 +1451,49 @@ def run_shm_benchmark(
                 bridge.submit_fast_allow_check(tool_bytes)
 
             # Tier 2a: Python host <-> C23 monitor (tool capability check, zero-copy)
+            py_samples: List[int] = []
             t0 = time.perf_counter()
             ok_cnt = 0
             for _ in range(py_iters):
+                s0 = time.perf_counter_ns()
                 if bridge.submit_fast_allow_check(tool_bytes) == DECISION_ALLOW:
                     ok_cnt += 1
+                py_samples.append(time.perf_counter_ns() - s0)
             py_shm_ms = (time.perf_counter() - t0) * 1000.0
+            py_samples.sort()
             results["py_to_c23_shm"] = {
                 "iters": py_iters,
                 "allowed": ok_cnt,
                 "total_ms": round(py_shm_ms, 3),
                 "us_per_op": round((py_shm_ms * 1000.0) / py_iters, 3),
                 "ns_per_op": round((py_shm_ms * 1e6) / py_iters, 1),
+                "p50_ns": int(py_samples[py_iters // 2]),
+                "p95_ns": int(py_samples[(py_iters * 95) // 100]),
+                "p99_ns": int(py_samples[(py_iters * 99) // 100]),
                 "ops_per_sec": round(py_iters / (py_shm_ms / 1000.0), 1),
             }
 
             # Tier 2b: Python host <-> C23 monitor with root path confinement check
             sample_path = b"sample.txt"
+            py_path_samples: List[int] = []
             t0 = time.perf_counter()
             ok_path = 0
             for _ in range(py_iters):
+                s0 = time.perf_counter_ns()
                 if bridge.submit_fast_allow_check(tool_bytes, sample_path) == DECISION_ALLOW:
                     ok_path += 1
+                py_path_samples.append(time.perf_counter_ns() - s0)
             py_path_ms = (time.perf_counter() - t0) * 1000.0
+            py_path_samples.sort()
             results["py_to_c23_shm_with_path"] = {
                 "iters": py_iters,
                 "allowed": ok_path,
                 "total_ms": round(py_path_ms, 3),
                 "us_per_op": round((py_path_ms * 1000.0) / py_iters, 3),
                 "ns_per_op": round((py_path_ms * 1e6) / py_iters, 1),
+                "p50_ns": int(py_path_samples[py_iters // 2]),
+                "p95_ns": int(py_path_samples[(py_iters * 95) // 100]),
+                "p99_ns": int(py_path_samples[(py_iters * 99) // 100]),
                 "ops_per_sec": round(py_iters / (py_path_ms / 1000.0), 1),
             }
 
@@ -1315,20 +1563,22 @@ def format_shm_benchmark(res: Dict[str, Any]) -> str:
     spd_py = st["us_per_op"] / py["us_per_op"] if py["us_per_op"] > 0 else 0.0
     lines.append(
         f"2. PY_TO_C23_SHM_IPC:     {py['iters']:,} calls = {py['total_ms']:.2f} ms "
-        f"({py['us_per_op']:.3f} us/op | {py['ns_per_op']:.1f} ns/op | {py['ops_per_sec']:,.0f} ops/sec | {spd_py:.1f}x vs stdio)"
+        f"(mean={py['ns_per_op']:.1f} ns | p50={py['p50_ns']} ns | p95={py['p95_ns']} ns | p99={py['p99_ns']} ns | "
+        f"{py['ops_per_sec']:,.0f} ops/sec | {spd_py:.1f}x vs stdio)"
     )
     pyp = res["py_to_c23_shm_with_path"]
     spd_pyp = st["us_per_op"] / pyp["us_per_op"] if pyp["us_per_op"] > 0 else 0.0
     lines.append(
         f"3. PY_TO_C23_SHM_PATH:    {pyp['iters']:,} calls = {pyp['total_ms']:.2f} ms "
-        f"({pyp['us_per_op']:.3f} us/op | {pyp['ns_per_op']:.1f} ns/op | {pyp['ops_per_sec']:,.0f} ops/sec | {spd_pyp:.1f}x vs stdio)"
+        f"(mean={pyp['ns_per_op']:.1f} ns | p50={pyp['p50_ns']} ns | p95={pyp['p95_ns']} ns | p99={pyp['p99_ns']} ns | "
+        f"{pyp['ops_per_sec']:,.0f} ops/sec | {spd_pyp:.1f}x vs stdio)"
     )
     if "c23_to_c23_shm" in res:
         c23 = res["c23_to_c23_shm"]
         spd_c23 = (st["us_per_op"] * 1000.0) / c23["mean_ns"] if c23["mean_ns"] > 0 else 0.0
         lines.append(
             f"4. C23_TO_C23_SHM_IPC:    {c23['iters']:,} calls = {c23['total_ms']:.2f} ms "
-            f"(mean={c23['mean_ns']:.2f} ns | p50={c23['p50_ns']} ns | p95={c23['p95_ns']} ns | "
+            f"(mean={c23['mean_ns']:.2f} ns | p50={c23['p50_ns']} ns | p95={c23['p95_ns']} ns | p99={c23['p99_ns']} ns | "
             f"{c23['ops_per_sec']:,.0f} ops/sec | {spd_c23:.1f}x vs stdio)"
         )
     if "c23_to_c23_shm_with_path" in res:
@@ -1336,7 +1586,7 @@ def format_shm_benchmark(res: Dict[str, Any]) -> str:
         spd_c23p = (st["us_per_op"] * 1000.0) / c23p["mean_ns"] if c23p["mean_ns"] > 0 else 0.0
         lines.append(
             f"5. C23_TO_C23_SHM_PATH:   {c23p['iters']:,} calls = {c23p['total_ms']:.2f} ms "
-            f"(mean={c23p['mean_ns']:.2f} ns | p50={c23p['p50_ns']} ns | p95={c23p['p95_ns']} ns | "
+            f"(mean={c23p['mean_ns']:.2f} ns | p50={c23p['p50_ns']} ns | p95={c23p['p95_ns']} ns | p99={c23p['p99_ns']} ns | "
             f"{c23p['ops_per_sec']:,.0f} ops/sec | {spd_c23p:.1f}x vs stdio)"
         )
     return "\n".join(lines)

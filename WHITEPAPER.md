@@ -1,8 +1,9 @@
 # Bounded Latent Autonomy: Deterministic Capability Governance, Sub-Microsecond Shared-Memory Mediation, and Offline Merkle Replay for Autonomous AI Agents
 
 **Author:** C-qUR
-**Version:** 1.1 -- January 2027
+**Version:** 1.2 -- January 2027
 **Reference Implementation:** `cqur-lang` v0.9.2 (local workspace tree v0.9.7; `hopper-secure-ai-suite` research suite)
+**Companion Documents:** [SPEC.md](SPEC.md) (formal EBNF, IR, ABI, and Merkle spec) | [BENCHMARKS.md](BENCHMARKS.md)
 **License:** MIT (open-source single-node core)
 
 ---
@@ -103,9 +104,9 @@ In `cqur-lang`, in-process native C23 membrane enforcement executes in `225.26 n
 
 ### 4.2 Cross-Platform Shared-Memory Mapping & Memory Ordering
 
-- **Windows (`os.name == "nt"`):** The host creates a pure RAM-backed named mapping (`Local\cqur_shm_<pid>_<nonce>`) via `mmap.mmap(-1, 33152, tagname=..., access=mmap.ACCESS_WRITE)` (wrapping `CreateFileMappingW`), and the compiled C23 monitor attaches via `OpenFileMappingA` + `MapViewOfFile`. Acquire/release synchronization uses Win32 `ReadAcquire` / `WriteRelease` and `YieldProcessor` (`_mm_pause` on x86-64, `yield` on ARM64).
-- **POSIX (`os.name != "nt"`):** Uses `open` / `ftruncate` + `mmap(MAP_SHARED, PROT_READ | PROT_WRITE)` with C23 `<stdatomic.h>` (`atomic_load_explicit(..., memory_order_acquire)` and `atomic_store_explicit(..., memory_order_release)`) and architecture pause hints.
-- **Zero-Copy Host Views:** Python maps `CqurShmRegion.from_buffer(mm)` directly onto the shared pages via `ctypes.Structure` and writes raw byte slices at exact field offsets (`slot_addr + field.offset`), avoiding intermediate `struct.pack` copies while preserving embedded NUL and non-ASCII bytes so the C23 monitor detects canonical/NUL smuggling natively.
+- **Windows (`os.name == "nt"`):** The host creates a pure RAM-backed named mapping (`Local\cqur_shm_<pid>_<nonce>`) via `mmap.mmap(-1, 33152, tagname=..., access=mmap.ACCESS_WRITE)` (wrapping `CreateFileMappingW`), and the compiled C23 monitor attaches via `OpenFileMappingA` + `MapViewOfFile`. Acquire/release synchronization uses Win32 `ReadAcquire` / `WriteRelease` and `YieldProcessor` (`_mm_pause` on x86-64, `yield` on ARM64). Receipt digests use Windows CNG `BCrypt` FIPS 180-4 SHA-256.
+- **POSIX (`os.name != "nt"`):** Uses `_GNU_SOURCE` / `_XOPEN_SOURCE 700` feature macros, `open` / `ftruncate` + `mmap(MAP_SHARED, PROT_READ | PROT_WRITE)` with C23 `<stdatomic.h>` (`atomic_load_explicit(..., memory_order_acquire)` and `atomic_store_explicit(..., memory_order_release)`), and architecture pause hints. Receipt digests use a self-contained, zero-dependency pure-C23 FIPS 180-4 SHA-256 implementation (`cqur_sha256_transform` / `cqur_sha256_64`), guaranteeing bit-for-bit parity with Windows CNG and Python `hashlib.sha256`.
+- **Zero-Copy Host Views & Hostile Producer Hardening:** Python maps `CqurShmRegion.from_buffer(mm)` directly onto the shared pages via `ctypes.Structure` and writes raw byte slices at exact field offsets (`slot_addr + field.offset`), avoiding intermediate `struct.pack` copies. Both endpoints enforce fail-closed ABI/header checks (`ring_fault`, `DECISION_DENY_RING_FAULT = 6`), monotonic ring index deltas (`<= CQUR_RING_SLOTS`), startup and per-iteration `ir_sha256` handshake checks, local stack snapshots of `tool_name[64]` and `path_arg[256]` against TOCTOU and unterminated buffers, and bounded `%.*s` receipt formatting.
 
 ### 4.3 Cache-Line-Isolated Binary ABI (`33,152` Bytes)
 
@@ -194,23 +195,50 @@ The offline verifier (`cqur-replay` console script, `cqur-replay.cmd`, and `cqur
 
 ## 6. Empirical Evaluation & Verification
 
-All metrics below were measured locally on Windows (MSVC `/std:clatest /O2` and Python 3.12) against `preset:blender` (`Examples.BlenderGuard.v1`, `IR-SHA256: 4f2e17f2b875074b`) and the `merkle_ledger` benchmark harness, with zero mocked timings.
+### 6.1 Testbed Hardware, Toolchain & Reproducibility
 
-### 6.1 Boundary Mediation & Compilation Latency (Baseline vs. Track B SHM IPC)
+- **Local Workstation Testbed:**
+  * CPU: `AMD Ryzen 7 9850X3D 8-Core Processor`
+  * OS: `Windows-11-10.0.26300-SP0`
+  * Python: `3.12.10`
+  * C23 Compiler: `Microsoft (R) C/C++ Optimizing Compiler Version 19.44.35230 for x64` (`/std:clatest /O2`)
+- **CI Portability Testbed (GitHub Actions):**
+  * OS: `ubuntu-latest`, Python `3.12`, Clang `-std=c23 -O2` (with `_GNU_SOURCE` / `_XOPEN_SOURCE 700` and pure-C23 FIPS 180-4 SHA-256).
+- **Warmup & Isolation:**
+  * All benchmarks run in isolated ephemeral `tempfile.TemporaryDirectory()` sandboxes with zero external assets or real user files.
+  * Warmups: `500` iterations (Python -> C23 SHM) and `1,000` iterations (C23 <-> C23 SHM) prior to timing.
+- **Reproducibility Commands:**
+  * `cqurc --bench` (3-tier baseline)
+  * `cqurc --preset blender --bench-shm` and `cqurc --preset mcp --bench-shm` (multi-preset `p50`/`p95`/`p99` SHM IPC)
+  * `python -m unittest discover -v -p "test_*.py"` (full test suite)
 
-| Tier / Transport | Workload | Measured Latency | Throughput | Speedup vs Ref Stdio (`47.15 us`) | Speedup vs Live Stdio (`62.35 us`) |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| Compiler & Static Verifier (`cqurc --bench`) | 1,000 `.cqur` lex/parse/`H-01`..`H-05` lowers | `254.24 us` / compile | `3,933` compiles/s | -- | -- |
-| Live MCP Stdio Proxy (`--guard-mcp`) | 1,000 JSON-RPC `tools/call` calls | `62.35`--`66.56 us` / op (ref: `47.15 us`) | `15,024`--`16,038` ops/s | `0.76x`--`1.0x` | `1.0x` |
-| **Track B: Python <-> C23 SHM IPC** | 10,000 lock-free ring round-trips (cap + ref) | **`725.3 ns`** (`0.725 us`) / op | **`1,378,816` ops/s** | **`65.0x`** | **`86.0x`** |
-| **Track B: Python <-> C23 SHM + Path** | 10,000 round-trips (+ `_fullpath` root check) | **`1,117.1 ns`** (`1.117 us`) / op | **`895,191` ops/s** | **`42.2x`** | **`55.8x`** |
-| **Track B: C23 <-> C23 SHM IPC** | 100,000 cross-process round-trips (cap + ref) | **`153.26 ns`** mean (`100 ns` p50, `200 ns` p95) | **`6,524,775` ops/s** | **`307.6x`** | **`406.8x`** |
-| **Track B: C23 <-> C23 SHM + Path** | 100,000 cross-process round-trips (+ root check) | **`295.81 ns`** mean (`200 ns` p50, `300 ns` p95) | **`3,380,503` ops/s** | **`159.4x`** | **`210.8x`** |
-| Native C23 In-Process Floor (`--emit-c`) | 1,000,000 in-process membrane checks | `225.26 ns` / op (ref: `232.58 ns`) | `4,400,000` ops/s | `209.3x` | `276.8x` |
+### 6.2 Multi-Preset Boundary Mediation & `p99` Tail Latency
 
-Native C23 cross-process mediation (`153.26 ns` capability/refractory; `295.81 ns` with canonical root resolution) operates within `63 ns` of the `232.58 ns` in-process C23 floor while preserving OS-level process isolation between host and monitor.
+**Preset A: `preset:blender` (`Examples.BlenderGuard.v1`, `IR-SHA256: 4f2e17f2b875074b`)**
 
-### 6.2 Track C Merkle Ledger & Offline Replay Performance (`N = 1,000`)
+| Tier / Transport | Workload | Mean | `p50` | `p95` | `p99` | Throughput | Speedup vs Live Stdio (`60.45 us`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Compiler & Static Verifier (`cqurc --bench`) | 1,000 compiles | `254.24 us` | -- | -- | -- | `3,933` /s | -- |
+| Live MCP Stdio Proxy (`--guard-mcp`) | 1,000 calls | `60.45 us` (ref: `47.15 us`) | -- | -- | -- | `16,541` /s | `1.0x` |
+| **Track B: Python <-> C23 SHM IPC** | 10,000 calls | **`963.7 ns`** | `800 ns` | `1,300 ns` | **`1,600 ns`** | **`1,037,657` /s** | **`62.7x`** |
+| **Track B: Python <-> C23 SHM + Path** | 10,000 calls | **`1,163.4 ns`** | `1,000 ns` | `1,500 ns` | **`2,000 ns`** | **`859,579` /s** | **`52.0x`** |
+| **Track B: C23 <-> C23 SHM IPC** | 100,000 calls | **`155.54 ns`** | `100 ns` | `200 ns` | **`200 ns`** | **`6,429,256` /s** | **`388.6x`** |
+| **Track B: C23 <-> C23 SHM + Path** | 100,000 calls | **`290.92 ns`** | `200 ns` | `300 ns` | **`400 ns`** | **`3,437,371` /s** | **`207.8x`** |
+| Native C23 In-Process Floor (`--emit-c`) | 1,000,000 checks | `225.26 ns` (ref: `232.58 ns`) | -- | -- | -- | `4,400,000` /s | `268.4x` |
+
+**Preset B: `preset:mcp` (`Examples.McpPipeline.v1`, `IR-SHA256: daa00cf32724f68f`)**
+
+| Tier / Transport | Workload | Mean | `p50` | `p95` | `p99` | Throughput | Speedup vs Live Stdio (`61.64 us`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Live MCP Stdio Proxy (`--guard-mcp`) | 1,000 calls | `61.64 us` | -- | -- | -- | `16,222` /s | `1.0x` |
+| **Track B: Python <-> C23 SHM IPC** | 10,000 calls | **`865.4 ns`** | `700 ns` | `800 ns` | **`900 ns`** | **`1,155,522` /s** | **`71.3x`** |
+| **Track B: Python <-> C23 SHM + Path** | 10,000 calls | **`1,106.2 ns`** | `1,000 ns` | `1,000 ns` | **`1,200 ns`** | **`904,028` /s** | **`55.7x`** |
+| **Track B: C23 <-> C23 SHM IPC** | 100,000 calls | **`142.95 ns`** | `100 ns` | `200 ns` | **`200 ns`** | **`6,995,502` /s** | **`431.2x`** |
+| **Track B: C23 <-> C23 SHM + Path** | 100,000 calls | **`284.26 ns`** | `200 ns` | `300 ns` | **`300 ns`** | **`3,517,919` /s** | **`216.8x`** |
+
+Native C23 cross-process mediation (`142.95`--`155.54 ns` capability/refractory; `284.26`--`290.92 ns` with canonical root resolution) matches or sits within `~60 ns` of the `232.58 ns` in-process C23 floor while preserving OS-level process isolation between host and monitor.
+
+### 6.3 Track C Merkle Ledger & Offline Replay Performance (`N = 1,000`)
 
 | Operation (`N = 1,000` Receipts, `proof_depth = 10`) | Total Time | Per-Receipt Latency | Throughput |
 | :--- | :--- | :--- | :--- |
@@ -220,20 +248,35 @@ Native C23 cross-process mediation (`153.26 ns` capability/refractory; `295.81 n
 Verified 1,000-entry ascending `E_up` Merkle root checkpoint:
 `a78f042f1b22f617302d54f47b92d3f142b8455b50e315df681881ce8a9377e5`
 
-### 6.3 Correctness, Adversarial Red-Team & Clean-Room Verification
+### 6.4 Correctness, Hostile Fuzzing, Red-Team & Clean-Room Verification
 
 | Verification Gate | Command / Artifact | Verified Outcome |
 | :--- | :--- | :--- |
-| Full Unit & E2E Test Suite | `python -m unittest discover -v -p "test_*.py"` | **59/59 executed passing** (60 discovered; 1 pre-existing skip in `test_stress.py` when `cl` is absent from bare `PATH`; `shm_ipc.py` resolves MSVC dynamically via `vswhere.exe`) |
+| Full Unit & E2E Test Suite | `python -m unittest discover -v -p "test_*.py"` | **62/62 executed passing** (63 discovered; 1 pre-existing skip in `test_stress.py` when `cl` is absent from bare `PATH`; `shm_ipc.py` resolves MSVC dynamically via `vswhere.exe`) |
 | Zero-Trust Self-Verification | `cqurc.py --self-test` | **5/5 passing** (`INV-01` ASCII, `INV-02` IR hash, `INV-03` negative band rejection, `INV-04` C23/MCP/Blood emit, `INV-05` live proxy) |
 | Live Adversarial Red-Team Gauntlet | `cqurc.py --redteam` | **6/6 attacks defeated** (sibling-prefix root escape, NUL-byte truncation, zero-width Unicode homoglyph, duplicate JSON key smuggling, JSON-RPC batch smuggling, audit ledger tamper) |
-| Track B Live C23 SHM Suite | `test_shm_ipc.py` | **5/5 passing** (ABI `33,152B` layout, H-01/H-02/H-03 enforcement, 209-call ring wraparound across 64 slots, `mcp_proxy` delegation, live speedup assertion) |
+| Track B Live C23 SHM & Hostile Fuzz Suite | `test_shm_ipc.py` | **8/8 passing** (ABI `33,152B` layout, exact FIPS 180-4 SHA-256 parity, H-01/H-02/H-03 enforcement, 209-call ring wraparound, `mcp_proxy` delegation, 6/6 hostile producer vectors: unterminated `tool_name[64]`/`path_arg[256]`, out-of-bounds `req_head`/`resp_tail`, startup & mid-session `ir_sha256` tampering, multi-preset `p99` reporting) |
 | Track C Merkle & Tamper Matrix | `test_merkle_ledger.py` | **6/6 passing** (exact commitment formula, `O(log N)` proof verification, SHM receipt folding, argument mutation, deletion, reordering, re-forged `capability_state` drift, forged `merkle_root`, legacy v0 compatibility) |
-| Clean-Room & Manifest Integrity | `test_sterilize.py` + `SHA256SUMS.txt` | **PASS** (100% 7-bit ASCII, 0 CRLF drift, 0 hardcoded user paths, full SHA-256 manifest match, 200-mutation compiler fuzzing with 0 crashes) |
+| Clean-Room & Manifest Integrity | `test_sterilize.py` + `SHA256SUMS.txt` | **3/3 passing** (`57/57` files verified, 100% 7-bit ASCII, 0 CRLF drift, 0 hardcoded user paths, 200-mutation compiler fuzzing with 0 crashes) |
 
 ---
 
-## 7. Related Work
+## 7. Security Boundaries, Limitations & Non-Goals
+
+Explicitly stating what C-qUR does **not** guarantee is essential for sound threat modeling:
+
+1. **Filesystem Check-vs-Use (TOCTOU) on Downstream Servers:**
+   `H-02` canonicalizes path strings (`realpath`/`_fullpath` + `commonpath`) prior to forwarding an MCP `tools/call` request. If an adversarial local process concurrently swaps a symlink between the monitor's check and the downstream MCP server's `open()`, string-level mediation alone cannot eliminate the OS race. Deployments facing concurrent local filesystem attackers should pair C-qUR with OS-level confinement (containers, AppArmor/seccomp, `O_NOFOLLOW`, or Linux `openat2(RESOLVE_BENEATH)`).
+2. **Spin-Wait CPU Trade-Off in Shared-Memory IPC:**
+   The `142.95`--`290.92 ns` C23 SHM latencies are achieved via dedicated busy-polling (`YieldProcessor` / `pause`), which pins one logical core per active monitor. For high-density, low-QPS multi-tenant hosts, hybrid spin-then-sleep (`WaitOnAddress` on Windows, `futex` on Linux) is the recommended trade-off.
+3. **Non-Bypassability Assumption:**
+   The guarantee `Pr(a_exec in P) = 1` holds strictly when the target MCP server or OS capability accepts calls **only** from the C-qUR monitor/proxy, not directly from the untrusted agent process.
+4. **Formal Verification Scope:**
+   `H-00` through `H-05` are enforced deterministically by `cqurc` and its compiled runtimes and backed by fuzzing, hostile SHM tests, and offline replay. Full machine-checked equivalence proofs between `.cqur` AST semantics and emitted C23 machine code (e.g., SMT-LIB2 / CBMC / CompCert-style translation validation) remain future work outside this single-node release.
+
+---
+
+## 8. Related Work
 
 - **Classical Reference Monitors & Capability Systems:** Saltzer and Schroeder (1975) established complete mediation and economy of mechanism; object-capability architectures (Capsicum, seL4, WASI capabilities) isolate authority via unforgeable capability handles. C-qUR brings these principles to LLM tool boundaries using static band monotonicity, linear consumption, and refractory ceilings compiled into native C23.
 - **Software Fault Isolation & Lock-Free IPC:** High-frequency systems (LMAX Disruptor, DPDK rings, io_uring) demonstrate that cache-line-isolated SPSC ring buffers eliminate kernel syscalls and lock contention on the hot path. C-qUR adapts this pattern specifically for cross-process AI boundary mediation.
@@ -242,8 +285,50 @@ Verified 1,000-entry ascending `E_up` Merkle root checkpoint:
 
 ---
 
-## 8. Conclusion
+## 9. Conclusion
 
 Securing autonomous AI agents does not require solving the open problem of proving zero adversarial error inside stochastic neural weights. By decoupling internal probabilistic reasoning from external deterministic side effects, C-qUR (`cqur-lang`) enforces statically verified capability invariants (`H-00`..`H-05`) at the I/O boundary.
 
-With Track B's lock-free shared-memory IPC bridge (`shm_ipc.py`) reducing cross-process mediation from tens of microseconds into the `153 ns`--`725 ns` regime, and Track C's incremental `E_up` Merkle ledger (`merkle_ledger.py`) providing `27.38 us/receipt` offline deterministic replay and inclusion proofs (`cqur-replay`), deterministic governance becomes faster than the serialization overhead of the protocols it protects -- making fail-closed, auditable boundary mediation practical for local developer tools and production agent fleets alike.
+With Track B's hardened lock-free shared-memory IPC bridge (`shm_ipc.py`) reducing cross-process mediation from tens of microseconds into the `142.95 ns`--`1,163.4 ns` regime (with real FIPS 180-4 SHA-256 parity across Windows and POSIX), and Track C's incremental `E_up` Merkle ledger (`merkle_ledger.py`) providing `27.38 us/receipt` offline deterministic replay and inclusion proofs (`cqur-replay`), deterministic governance becomes faster than the serialization overhead of the protocols it protects -- making fail-closed, auditable boundary mediation practical for local developer tools and production agent fleets alike.
+
+---
+
+## Appendix A: Worked End-to-End Verification Trace
+
+Below is a real execution trace captured against `examples/blender_guard.cqur` (`IR-SHA256: 4f2e17f2b875074b163e5223c4c236abc6e72286ba857334aec1b730cec6c46e`; local workspace path redacted to `<REPO_ROOT>`):
+
+### A.1 Policy Input (`examples/blender_guard.cqur`)
+```text
+spec "Examples.BlenderGuard.v1"
+membrane BlenderGuard { allow band 0..1; deny band 2..3; root "."; }
+atom SceneQuery { data: Slice<u8, 1..16384>, band: Band<0>, }
+extern "mcp:blender" effect BlenderMcp @band(1) @refractory(2) {
+    op get_scene_info(fields: Str) -> u32;
+    op search_assets(query: Str, limit: u32) -> u32;
+}
+```
+
+### A.2 Live Proxy Mediation (1 Allowed, 1 Blocked Path Escape)
+```json
+{"jsonrpc":"2.0","id":1,"result":{"ok":true}}
+{"jsonrpc":"2.0","id":2,"error":{"code":-32603,"message":"[C-qUR [H-02 ROOT_ESCAPE] Argument 'path=../../secret.key' escapes membrane roots ['<REPO_ROOT>']]"}}
+```
+
+### A.3 Offline `cqur-replay` Verification & Inclusion Proof
+```text
+=== C-qUR OFFLINE MERKLE REPLAY VERIFIER ===
+Status:       REPLAY_OK
+Ledger:       trace_audit.jsonl
+Entries:      2 (2 Merkle E_up)
+Merkle Root:  5841aa0cfbdd80ac6c16059f4a70c39232a80db990ed48c76078018053d8de6d
+Head SHA256:  6c7cac6fa9060dc9cc272f953c91010f40b8e25ea02e2695a634a598b6043e6c
+Final Counts: {"BlenderMcp":1}
+--- Reconstructed Target Receipt ---
+Seq:          #1 (2027-01-02T02:23:36.166709Z)
+Action:       [ALLOWED] BlenderMcp.get_scene_info @band(1)
+Receipt Hash: 1c91ae69c23248c84d956d63292d8942a735d50b771bc94c40c20de342187db5
+Prev Root:    0000000000000000000000000000000000000000000000000000000000000000
+Pre-State:    {"counts":{},"heat":0,"ir_sha256":"4f2e17f2b875074b163e5223c4c236abc6e72286ba857334aec1b730cec6c46e","refractory_limits":{"BlenderMcp":2},"roots":["<REPO_ROOT>"]}
+Post-State:   {"counts":{"BlenderMcp":1},"heat":0,"ir_sha256":"4f2e17f2b875074b163e5223c4c236abc6e72286ba857334aec1b730cec6c46e","refractory_limits":{"BlenderMcp":2},"roots":["<REPO_ROOT>"]}
+Merkle Proof: depth=1 valid=True
+```
