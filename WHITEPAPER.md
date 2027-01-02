@@ -2,7 +2,7 @@
 
 **Author:** C-qUR
 **Version:** 1.2 -- January 2027
-**Reference Implementation:** `cqur-lang` v1.2.1 (`a5f1640`; compiled declarative policy DSL `C-qUR-IR.v0.1` + Ring 3 stdio/SHM MCP reference monitor)
+**Reference Implementation:** `cqur-lang` v1.2.2 (`a5f1640`; compiled declarative policy DSL `C-qUR-IR.v0.1` + Ring 3 stdio/SHM MCP reference monitor)
 **Companion Documents:** [SPEC.md](SPEC.md) (formal EBNF, IR, ABI, and Merkle spec) | [BENCHMARKS.md](BENCHMARKS.md)
 **License:** MIT (open-source single-node core)
 
@@ -12,7 +12,7 @@
 
 Contemporary AI agent safety approaches predominantly rely on probabilistic alignment inside neural network weights or secondary LLM-as-a-judge classifiers. Because stochastic language models operate over open-ended, untrusted contexts, adversarial inputs and prompt injections maintain a strictly positive probability of inducing out-of-policy actions: `Pr(M_w(x_adv) not in P) > 0`.
 
-This paper specifies the **C-qUR (`cqur-lang` v1.2.1) reference monitor architecture**, which decouples stochastic agent tool proposals from deterministic user-space (Ring 3) boundary enforcement. C-qUR is a **compiled declarative policy DSL (`C-qUR-IR.v0.1`) and deterministic stdio/SHM MCP reference monitor**--not a general-purpose programming language, OS kernel module, or neural model. It interposes a small, decidable, fail-closed reference monitor `G: A -> {0, 1}` built on **object-capability membranes**, **linear types**, and **information-flow non-interference** (taint-triggered band-0 latching) so that every forwarded tool call satisfies `Pr(a_exec in P) = 1` under explicit Trusted Computing Base (TCB) and Ring 3 mediation assumptions.
+This paper specifies the **C-qUR (`cqur-lang` v1.2.2) reference monitor architecture**, which decouples stochastic agent tool proposals from deterministic user-space (Ring 3) boundary enforcement. C-qUR is a **compiled declarative policy DSL (`C-qUR-IR.v0.1`) and deterministic stdio/SHM MCP reference monitor**--not a general-purpose programming language, OS kernel module, or neural model. It interposes a small, decidable, fail-closed reference monitor `G: A -> {0, 1}` built on **object-capability membranes**, **linear types**, and **information-flow non-interference** (taint-triggered band-0 latching) so that every forwarded tool call satisfies `Pr(a_exec in P) = 1` under explicit Trusted Computing Base (TCB) and Ring 3 mediation assumptions.
 
 We formalize the static and runtime invariants `H-00` through `H-05` enforced by the `cqurc` compiler and multi-target backends, and introduce two systems layers verified in this release:
 1. A zero-copy, lock-free single-producer/single-consumer (SPSC) shared-memory IPC bridge (`shm_ipc.py`) connecting agent/MCP hosts to a compiled native C23 reference monitor, cutting boundary mediation from the `47.15 us` stdio proxy reference baseline (`62.35 us` live) down to `725.3 ns/op` from Python (`65.0x` speedup) and `153.26 ns` mean (`100 ns` p50) between native C23 processes (`307.6x` speedup, `295.81 ns` with canonical root path confinement).
@@ -275,12 +275,12 @@ Verified 1,000-entry ascending `E_up` Merkle root checkpoint:
 
 | Verification Gate | Command / Artifact | Verified Outcome |
 | :--- | :--- | :--- |
-| Full Unit & E2E Test Suite | `python -W error::ResourceWarning -m unittest discover -s . -p "test_*.py"` | **113/113 passing** at `v1.2.1` (0 skips, 0 `ResourceWarning`s; includes `test_proxy.py` concurrent state regression, `test_multilane_shm.py`, `test_gauntlet_storm.py`, `test_hardening_v102.py`, `test_l4_frontiers.py`, `test_ux_plug_and_play.py`, `test_v110_architecture.py`, `test_4d_audit_v111.py`, and `test_policy_core_v120.py`) |
+| Full Unit & E2E Test Suite | `python -W error::ResourceWarning -m unittest discover -s . -p "test_*.py"` | **113/113 passing** at `v1.2.2` (0 skips, 0 `ResourceWarning`s; includes `test_proxy.py` concurrent state regression, `test_multilane_shm.py`, `test_gauntlet_storm.py`, `test_hardening_v102.py`, `test_l4_frontiers.py`, `test_ux_plug_and_play.py`, `test_v110_architecture.py`, `test_4d_audit_v111.py`, and `test_policy_core_v120.py`) |
 | Zero-Trust Self-Verification | `python cqurc.py --self-test` | **5/5 passing** (`INV-01` ASCII, `INV-02` IR hash, `INV-03` negative band rejection, `INV-04` C23/MCP/Blood emit, `INV-05` live proxy) |
 | Live Adversarial Red-Team Gauntlet | `python cqurc.py --redteam` | **6/6 attacks defeated** (sibling-prefix root escape, NUL-byte truncation, zero-width Unicode homoglyph, duplicate JSON key smuggling, JSON-RPC batch smuggling, audit ledger tamper) |
 | Track B Live C23 SHM & Hostile Fuzz Suite | `test_shm_ipc.py` | **8/8 passing** (ABI `33,152B` layout, exact FIPS 180-4 SHA-256 parity, H-01/H-02/H-03 enforcement, 209-call ring wraparound, `mcp_proxy` delegation, 6/6 hostile producer vectors: unterminated `tool_name[64]`/`path_arg[256]`, out-of-bounds `req_head`/`resp_tail`, startup & mid-session `ir_sha256` tampering, multi-preset `p99` reporting) |
 | Track C Merkle & Tamper Matrix | `test_merkle_ledger.py` | **6/6 passing** (exact commitment formula, `O(log N)` proof verification, SHM receipt folding, argument mutation, deletion, reordering, re-forged `capability_state` drift, forged `merkle_root`, legacy v0 compatibility) |
-| Clean-Room & Release Preflight | `python cqurc.py --preflight` + `SHA256SUMS.txt` | **`PREFLIGHT_SEALED`** (`STERILIZE_SEALED`, **81/81 files** linearly consumed at `v1.2.1`, 0 violations, 0 disclosures, 100% 7-bit ASCII, LF-only) |
+| Clean-Room & Release Preflight | `python cqurc.py --preflight` + `SHA256SUMS.txt` | **`PREFLIGHT_SEALED`** (`STERILIZE_SEALED`, **81/81 files** linearly consumed at `v1.2.2`, 0 violations, 0 disclosures, 100% 7-bit ASCII, LF-only) |
 
 ### 6.5 Self-Hosted Closed-Loop Engineering Case Study
 
