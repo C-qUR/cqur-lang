@@ -378,33 +378,9 @@ def verify_merkle_ledger(
     )
     policy_tools: Dict[str, Tuple[str, int]] = {}
     if policy_ir:
-        membranes = policy_ir.get("membranes", [])
-        for eff in policy_ir.get("effects", []):
-            eband = int(eff["band"])
-            if membranes:
-                denied = False
-                allowed = False
-                for m in membranes:
-                    rules = m.get("rules", [])
-                    if rules:
-                        for r in rules:
-                            if not isinstance(r, dict):
-                                continue
-                            act = r.get("action")
-                            if act in ("allow", "deny") and int(r.get("band_min", 0)) <= eband <= int(r.get("band_max", 0)):
-                                if act == "deny":
-                                    denied = True
-                                elif act == "allow":
-                                    allowed = True
-                    else:
-                        if eband in m.get("denied_bands", []):
-                            denied = True
-                        if (not m.get("allowed_bands")) or (eband in m["allowed_bands"]):
-                            allowed = True
-                if denied or not allowed:
-                    continue
-            for op in eff.get("ops", []):
-                policy_tools[op["name"]] = (eff["name"], eband)
+        from policy_core import resolve_ir_policy
+        for tname, tinfo in resolve_ir_policy(policy_ir)["tools"].items():
+            policy_tools[tname] = (tinfo["effect"], int(tinfo["band"]))
 
     for idx, raw in enumerate(lines, 1):
         try:

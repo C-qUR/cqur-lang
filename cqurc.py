@@ -13,12 +13,18 @@ from mcp_bridge import emit_mcp_bridge
 from mcp_proxy import run_mcp_proxy
 from merkle_ledger import MerkleLedgerError, fold_ledger_checkpoint, format_folded_checkpoint, format_replay_report, replay_receipt, verify_merkle_ledger
 from parser import ParseError, Parser
+from policy_core import (
+    evaluate_env_disclosures,
+    evaluate_policy_disclosures,
+    evaluate_release_preflight,
+    format_preflight_report,
+)
 from redteam import run_redteam_gauntlet
 from shm_ipc import emit_c23_shm_monitor, find_c23_toolchain, format_shm_benchmark, run_shm_benchmark
 from sterilize_gate import format_sterilize_report, install_git_hooks, run_sterilize_gate
 from verify import run_self_test
 
-VERSION = "1.1.1"
+VERSION = "1.2.0"
 REPO_DIR = Path(__file__).resolve().parent
 SHARED_DIR = Path(sys.prefix) / "share" / "cqur-lang"
 
@@ -72,6 +78,8 @@ def main() -> int:
     ap.add_argument("--anchor-out", metavar="PATH", help="Write verified final Merkle root anchor to PATH")
     ap.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output for --replay")
     ap.add_argument("--check", action="store_true", help="Verify H-01..H-05 invariants only")
+    ap.add_argument("--strict", action="store_true", help="Fail closed on D-01 policy completeness disclosures during --check")
+    ap.add_argument("--preflight", action="store_true", help="Run D-04 + H-00..H-05 release due-diligence gate")
     ap.add_argument("--self-test", action="store_true", help="Run built-in zero-trust deterministic self-verification suite")
     ap.add_argument("--sterilize", action="store_true", help="Run native C-qUR H-00..H-05 clean-room repo sanitization gate (E_down/E_up)")
     ap.add_argument("--install-hooks", action="store_true", help="Install local .git/hooks/pre-push enforcing cqurc --sterilize")
@@ -139,6 +147,9 @@ def main() -> int:
         print(f"[INFO] Detected AI client configs: {len(cfgs)}")
         for cp in cfgs:
             print(f"       - {cp}")
+        env_discs = evaluate_env_disclosures(cfgs)
+        for d in env_discs:
+            print(f"[WARN] {d['code']}: {d['detail']}")
         print("Next steps:")
         print("  cqurc --demo         # Watch allowed vs blocked MCP attacks live")
         print("  cqurc --init         # Create a starter cqur_policy.cqur file")
@@ -153,6 +164,14 @@ def main() -> int:
         except Exception as exc:
             print(f"[C-qUR-HOOK-ERR] {exc}", file=sys.stderr)
             return 2
+
+    if args.preflight:
+        rep = evaluate_release_preflight(REPO_DIR, VERSION)
+        if args.as_json:
+            print(json.dumps(rep, indent=2, sort_keys=True))
+        else:
+            print(format_preflight_report(rep))
+        return 0 if rep["sealed"] else 2
 
     if args.sterilize:
         rep = run_sterilize_gate(REPO_DIR, audit_path=args.audit)
@@ -358,7 +377,15 @@ def main() -> int:
         Path(args.emit_c).write_text(emit_c23(ir), encoding="utf-8")
         print(f"EMITTED_C23: {args.emit_c} (IR-SHA256={ir['ir_sha256'][:12]})")
     else:
+        discs = evaluate_policy_disclosures(ir)
+        if args.strict and discs:
+            print(f"CHECK_FAIL (strict): {label} ({len(discs)} D-01 disclosure(s))", file=sys.stderr)
+            for d in discs:
+                print(f"  [{d['severity']}] {d['code']}: {d['detail']}", file=sys.stderr)
+            return 2
         print(f"CHECK_OK: {label} (IR-SHA256={ir['ir_sha256'][:12]})")
+        for d in discs:
+            print(f"  [{d['severity']}] {d['code']}: {d['detail']}", file=sys.stderr)
     return 0
 
 if __name__ == "__main__":

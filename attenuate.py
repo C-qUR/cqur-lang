@@ -29,86 +29,26 @@ def _compute_ir_sha256(ir_body: Dict[str, Any]) -> str:
     return hashlib.sha256(canon).hexdigest()
 
 
-def _membrane_permits_band(m: Dict[str, Any], band: int) -> Tuple[bool, bool]:
-    denied = band in m.get("denied_bands", [])
-    allowed = (not m.get("allowed_bands")) or (band in m["allowed_bands"])
-    rules = m.get("rules", [])
-    if rules:
-        rule_allowed = False
-        has_ad = False
-        for r in rules:
-            if not isinstance(r, dict):
-                continue
-            act = r.get("action")
-            if act in ("allow", "deny"):
-                has_ad = True
-                lo = int(r.get("band_min", 0))
-                hi = int(r.get("band_max", 0))
-                if lo <= band <= hi:
-                    if act == "deny":
-                        denied = True
-                    elif act == "allow":
-                        rule_allowed = True
-        if has_ad:
-            allowed = rule_allowed
-    return allowed, denied
+from policy_core import membrane_band_decision, resolve_ir_policy
 
+def _membrane_permits_band(m: Dict[str, Any], band: int) -> Tuple[bool, bool]:
+    return membrane_band_decision(m, band)
 
 def _effective_band_set(ir: Dict[str, Any]) -> Set[int]:
-    membranes = ir.get("membranes", [])
-    if not membranes:
-        return {0, 1, 2, 3}
-    out: Set[int] = set()
-    for b in range(4):
-        decs = [_membrane_permits_band(m, b) for m in membranes]
-        if any(a and not d for a, d in decs) and not any(d for _, d in decs):
-            out.add(b)
-    return out
-
+    return set(resolve_ir_policy(ir)["allowed_bands"])
 
 def _effective_roots(ir: Dict[str, Any]) -> List[str]:
-    roots: List[str] = []
-    for m in ir.get("membranes", []):
-        for k in ("root", "root_path", "roots", "root_paths"):
-            val = m.get(k)
-            if isinstance(val, str) and val:
-                rp = os.path.realpath(val)
-                if rp not in roots:
-                    roots.append(rp)
-            elif isinstance(val, list):
-                for x in val:
-                    if isinstance(x, str) and x:
-                        rp = os.path.realpath(x)
-                        if rp not in roots:
-                            roots.append(rp)
-        for r in m.get("rules", []):
-            if isinstance(r, dict) and r.get("action") == "root" and r.get("root_path"):
-                rp = os.path.realpath(r["root_path"])
-                if rp not in roots:
-                    roots.append(rp)
-    for inc in ir.get("intakes", []):
-        for x in inc.get("root_paths", []):
-            if isinstance(x, str) and x:
-                rp = os.path.realpath(x)
-                if rp not in roots:
-                    roots.append(rp)
-    return roots
-
+    return list(resolve_ir_policy(ir)["roots"])
 
 def _effective_tools(ir: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
-    allowed_bands = _effective_band_set(ir)
-    tools: Dict[str, Dict[str, Any]] = {}
-    for eff in ir.get("effects", []):
-        band = int(eff["band"])
-        if band not in allowed_bands:
-            continue
-        for op in eff.get("ops", []):
-            tools[op["name"]] = {
-                "effect": eff["name"],
-                "band": band,
-                "refractory": int(eff["refractory"]),
-            }
-    return tools
+    return {
+        tname: {
+            "effect": tinfo["effect"],
+            "band": int(tinfo["band"]),
+            "refractory": int(tinfo["refractory"]),
+        }
+        for tname, tinfo in resolve_ir_policy(ir)["tools"].items()
+    }
 
 
 def attenuate_ir(

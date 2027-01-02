@@ -37,6 +37,8 @@ Cross-platform zero-copy SPSC ring buffer (`33,152` bytes, 64 power-of-two slots
 
 **Preset A:** `preset:blender` (`Examples.BlenderGuard.v1` | `IR-SHA256: 4f2e17f2b875074b`)
 
+> **Post-v1.0.2 Symlink/Junction Note:** Pure C23<->C23 SHM IPC remains `155.32 ns` (`p99: 200 ns`, `6.44M ops/sec`). With real NTFS kernel handle resolution (`CreateFileA` + `GetFinalPathNameByHandleA`) enabled on path checks, measured `SHM + Path` on Windows NTFS is `35.35 us` (C23<->C23) and `36.40 us` (Python<->C23). The table below retains the original lexical baseline for apples-to-apples comparison.
+
 | Transport Tier | Workload | Mean | `p50` | `p95` | `p99` | Throughput | Gain vs Live Stdio (`60.45 us`) |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **1. Stdio Proxy Baseline** | 1,000 JSON-RPC calls | `60.45 us` | -- | -- | -- | 16,541 ops/sec | 1.0x |

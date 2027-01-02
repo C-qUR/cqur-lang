@@ -40,6 +40,7 @@ import json, os, subprocess, sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from hopper_runner import _append_audit
+from policy_core import evaluate_runtime_disclosures, membrane_band_decision, resolve_ir_policy
 
 import unicodedata as _ud
 from urllib.parse import unquote as _unquote, urlparse as _urlparse
@@ -57,65 +58,13 @@ def _strict_json_loads(raw: str) -> Any:
     return json.loads(raw, object_pairs_hook=_no_dups)
 
 def _extract_roots(m: Dict[str, Any]) -> List[str]:
-    out: List[str] = []
-    for k in ("root", "root_path", "roots", "root_paths"):
-        val = m.get(k)
-        if isinstance(val, str) and val:
-            out.append(os.path.realpath(val))
-        elif isinstance(val, list):
-            out.extend(os.path.realpath(x) for x in val if isinstance(x, str) and x)
-    for r in m.get("rules", []):
-        if isinstance(r, dict) and r.get("action") == "root" and r.get("root_path"):
-            out.append(os.path.realpath(r["root_path"]))
-    return out
+    return resolve_ir_policy({"membranes": [m]})["roots"]
 
 def _membrane_band_decision(m: Dict[str, Any], band: int) -> tuple[bool, bool]:
-    denied = band in m.get("denied_bands", [])
-    allowed = (not m.get("allowed_bands")) or (band in m["allowed_bands"])
-    rules = m.get("rules", [])
-    if rules:
-        rule_allowed = False
-        has_allow_deny = False
-        for r in rules:
-            if not isinstance(r, dict):
-                continue
-            act = r.get("action")
-            if act in ("allow", "deny"):
-                has_allow_deny = True
-                lo = int(r.get("band_min", 0))
-                hi = int(r.get("band_max", 0))
-                if lo <= band <= hi:
-                    if act == "deny":
-                        denied = True
-                    elif act == "allow":
-                        rule_allowed = True
-        if has_allow_deny:
-            allowed = rule_allowed
-    return allowed, denied
+    return membrane_band_decision(m, band)
 
 def _build_policy_table(ir: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
-    membranes = ir.get("membranes", [])
-    all_roots: List[str] = []
-    for m in membranes + ir.get("intakes", []):
-        all_roots.extend(_extract_roots(m))
-    allowed_tools: Dict[str, Dict[str, Any]] = {}
-    for eff in ir.get("effects", []):
-        band = int(eff["band"])
-        if membranes:
-            decs = [_membrane_band_decision(m, band) for m in membranes]
-            permitted = any(a and not d for a, d in decs) and not any(d for _, d in decs)
-        else:
-            permitted = True
-        if not permitted:
-            continue
-        for op in eff.get("ops", []):
-            allowed_tools[op["name"]] = {
-                "effect": eff["name"],
-                "band": band,
-                "refractory": int(eff["refractory"]),
-                "roots": all_roots,
-            }
-    return allowed_tools
+    return resolve_ir_policy(ir)["tools"]
 
 _ALLOWED_MCP_METHODS = frozenset({
     "initialize",
@@ -295,6 +244,10 @@ def run_mcp_proxy(
                 policy_roots.append(_rp)
     sp = Path(state_path) if state_path else None
     counts, taint_latched, active_max_band = _load_state(sp, ir["ir_sha256"])
+
+    if in_stream is None:
+        for disc in evaluate_runtime_disclosures(ir, state_path, audit_path):
+            print(f"[C-qUR {disc['code']}] {disc['detail']} ({disc['hint']})", file=sys.stderr)
 
     def _cap_snap(shm_receipt: str = "") -> Dict[str, Any]:
         snap: Dict[str, Any] = {

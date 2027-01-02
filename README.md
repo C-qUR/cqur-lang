@@ -1,6 +1,6 @@
 [![PyPI](https://img.shields.io/pypi/v/cqur-lang)](https://pypi.org/project/cqur-lang/) [![Verify](https://github.com/C-qUR/cqur-lang/actions/workflows/verify.yml/badge.svg)](https://github.com/C-qUR/cqur-lang/actions/workflows/verify.yml)
 
-# C-qUR Language (`cqur-lang` v1.1.1)
+# C-qUR Language (`cqur-lang` v1.2.0)
 
 **Deterministic, capability-bounded governance compiler, sub-microsecond lock-free SHM IPC monitor, and offline Merkle-replay MCP proxy firewall for AI agents.**
 
@@ -45,6 +45,8 @@ Run `cqurc --bench` or `cqurc --bench-shm` on any machine to reproduce these tie
 | **5. Native C23 In-Process Floor** | Compiled C23 filesystem membrane check (`--emit-c`) | **225.26 ns** / op (ref: `232.58 ns`) | **4,400,000 ops/sec** |
 | **6. Offline Merkle Replay (`E_up`)** | Full chain + state replay + `O(log N)` proof (`cqur-replay`) | **27.38 us** / receipt (`N=1,000`) | **36,523 receipts/sec** |
 
+> **Security-vs-Latency Note:** Pure SHM policy verdicts stay sub-microsecond (`142.95 - 155.54 ns` C23<->C23, `797 - 964 ns` Python<->C23). Real OS-kernel symlink/junction path resolution (`GetFinalPathNameByHandleA` on Windows NTFS / `open(O_NOFOLLOW)` + `realpath` on POSIX) adds OS handle overhead (`35.35 us` SHM+Path, `~55 - 59 us` standalone `hopper_open_confined`) to eliminate symlink escapes and TOCTOU races.
+
 ---
 
 ## How It Works
@@ -68,6 +70,7 @@ Run `cqurc --bench` or `cqurc --bench-shm` on any machine to reproduce these tie
      * **Monotonic `E_down` Attenuation (`--attenuate`):** Mint strictly narrower child agent policies (`--max-band`, `--sub-root`, `--max-refractory`, `--allow-tools`); any widening attempt fails closed.
      * **Automatic Taint-Triggered Band Latch:** Reading untrusted tool output containing prompt-injection signatures automatically latches the session to read-only band `0` until a human reviews.
      * **Structured Capability Witnesses:** Every firewall denial includes `error.data.cqur_witness` with exact `allowed_tools`, `allowed_roots`, `remaining_refractory`, and a plain-English recovery `hint` so smaller local models and humans recover immediately.
+     * **Zero-Omission Disclosures (`--strict`, `--preflight`):** Unified `policy_core.py` resolves every backend identically and surfaces `D-01..D-04` omissions (missing root jail, unused guards, omitted `--audit`/`--state`, unprotected sibling MCP apps, version/manifest drift).
 
 ---
 
@@ -86,7 +89,7 @@ Run `cqurc --bench` or `cqurc --bench-shm` on any machine to reproduce these tie
 * [WHITEPAPER.md](WHITEPAPER.md) -- **Bounded Latent Autonomy** (Whitepaper v1.2, architecture, SHM ABI, Merkle ledger, empirical `p99` tables, security boundaries, worked trace).
 * [SPEC.md](SPEC.md) -- Formal EBNF grammar, `H-00`..`H-05` invariant axioms, `C-qUR-IR.v0.1` schema, SHM binary ABI, and `C-qUR-Merkle.v1` ledger spec.
 * [BENCHMARKS.md](BENCHMARKS.md) -- Multi-preset `p50`/`p95`/`p99` benchmarks, hostile SHM fuzzing matrix, and self-hosted closed-loop velocity scorecard.
-* [CITATION.cff](CITATION.cff) -- Academic/technical citation metadata (`cqur-lang` v1.1.1).
+* [CITATION.cff](CITATION.cff) -- Academic/technical citation metadata (`cqur-lang` v1.2.0).
 * Native self-hosting clean-room gate: `cqurc --sterilize` and `cqurc --install-hooks` (`examples/repo_sanitize.cqur`).
 
 ## License
@@ -101,6 +104,6 @@ MIT License -- Copyright (c) 2027 C-qUR.
 - **Time-Bounded Break-Glass Elevation:** Issue ticket-attributed, expiring emergency capability tokens (`INC-*`) without disabling baseline invariants.
 - **Central Fleet Compliance Console (`--telemetry-url` / `--endpoint-id`):** Aggregate real-time `ALLOWED` and `BLOCKED` cryptographic receipts into a persistent SQLite console with instant search, verdict filtering, and one-click CSV reports for SOC 2 / ISO / HIPAA audits.
 
-**Commercial Licensing & Enterprise Evaluation:** Contact **caleb@cqur.io** (or open a GitHub Discussion / Issue) to request an enterprise evaluation license.
+**Commercial Licensing & Enterprise Evaluation:** Open a GitHub Discussion or Issue at https://github.com/C-qUR/cqur-lang/issues to request an enterprise evaluation license.
 
 
