@@ -1,5 +1,7 @@
 # C-qUR (`cqur-lang`) Verified Benchmarks & Track A/B/C Checkpoints
 
+> **v1.2.1 Live Checkpoint (`a5f1640`):** `cqurc --preset blender --bench-shm` measured `64.60 us` stdio baseline (`15,480 ops/sec`), **`740.7 ns`** Py<->C23 SHM IPC (`p99=800 ns`, `1.35M ops/sec`, `87.2x`), **`141.83 ns`** C23<->C23 SHM IPC (`p99=200 ns`, `7.05M ops/sec`, `455.5x`), and **`35.31 us` / `33.35 us`** SHM+NTFS Path (`1.8x - 1.9x`). Verified with `113/113` unit tests (`-W error::ResourceWarning`), `81/81` `PREFLIGHT_SEALED`, and `9/9` adversarial stress gauntlets.
+
 All measurements below were captured at commit lineage through `02715b3` on `AMD Ryzen 7 9850X3D` (8C/16T), Windows 11 (`10.0.26300`), Python `3.12.10`, MSVC `19.44.35230` (`/std:clatest /O2`). They are reproducible locally on any Windows 11 workstation (such as `AMD Ryzen 7 5800X` or `9850X3D`) via `python cqurc.py --bench`, `python cqurc.py --preset blender --bench-shm`, `python cqurc.py --preset mcp --bench-shm`, and `merkle_ledger.benchmark_merkle_ledger()`. Strict 7-bit ASCII, zero hardcoded user paths.
 
 ---

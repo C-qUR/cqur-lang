@@ -1,12 +1,12 @@
 [![PyPI](https://img.shields.io/pypi/v/cqur-lang)](https://pypi.org/project/cqur-lang/) [![Verify](https://github.com/C-qUR/cqur-lang/actions/workflows/verify.yml/badge.svg)](https://github.com/C-qUR/cqur-lang/actions/workflows/verify.yml)
 
-# C-qUR Language (`cqur-lang` v1.2.0)
+# C-qUR Language (`cqur-lang` v1.2.1)
 
 **Compiled declarative policy DSL (`C-qUR-IR.v0.1` lineage) and deterministic user-space (Ring 3) stdio/SHM MCP reference monitor for AI agents.**
 
 `cqurc` compiles declarative `.cqur` security policies into a verified intermediate representation (`C-qUR-IR.v0.1`), enforcing static safety invariants (`H-01`-`H-05`) via object-capability membranes and linear types before an AI agent invokes a tool--and logs tamper-evident `SHA-256` cryptographic receipts for every decision.
 
-> **Scope & Ring 3 Mediation Notice (`02715b3`):** `cqur-lang` is a **policy DSL and deterministic Ring 3 stdio/SHM reference monitor**, not a general-purpose programming language, OS kernel module, or neural alignment model. Non-bypassability holds only when the AI host routes tool invocations exclusively through `cqurc --guard-mcp`. Child MCP processes remain bound to OS Job Objects / process groups but run with ambient user privileges unless externally sandboxed.
+> **Scope & Ring 3 Mediation Notice (`v1.2.1`):** `cqur-lang` is a **policy DSL and deterministic Ring 3 stdio/SHM reference monitor**, not a general-purpose programming language, OS kernel module, or neural alignment model. Non-bypassability holds only when the AI host routes tool invocations exclusively through `cqurc --guard-mcp`. Child MCP processes remain bound to OS Job Objects / process groups but run with ambient user privileges unless externally sandboxed.
 
 ---
 
@@ -34,20 +34,20 @@ cqurc --restore-mcp   # Instant one-command rollback to original configs
 
 ---
 
-## Verified Performance (`02715b3` | `AMD Ryzen 7 9850X3D`, Windows 11, MSVC `/std:clatest /O2`)
+## Verified Performance (`v1.2.1` | `AMD Ryzen 7 9850X3D`, Windows 11, MSVC `/std:clatest /O2`)
 
 Run `python cqurc.py --bench`, `python cqurc.py --preset blender --bench-shm`, or `python cqurc.py --preset mcp --bench-shm` on any Windows 11 workstation (e.g., `AMD Ryzen 7 5800X` / `9850X3D`) to reproduce these tiers (full multi-preset `p50`/`p95`/`p99` tables in [BENCHMARKS.md](BENCHMARKS.md)):
 
 | Tier | Workload | Latency | Throughput |
 | :--- | :--- | :--- | :--- |
 | **1. Policy Compiler & Verifier** | Full `.cqur` lex, parse, & `H-01`-`H-05` lowering | **254.24 us** / compile | **3,933 compiles/sec** |
-| **2. Live MCP Proxy Firewall** | Live JSON-RPC `tools/call` interception (`--guard-mcp`) | **60.45 - 61.64 us** / call (ref: `47.15 us`) | **16,222 - 16,541 calls/sec** |
-| **3. Python <-> C23 SHM IPC** | Lock-free 33,152B ring buffer (`--bench-shm`, cap + ref) | **865.4 - 963.7 ns** / op (`p99: 900 - 1,600 ns`) | **1.04M - 1.16M ops/sec** |
-| **4. C23 <-> C23 SHM IPC** | Cross-process lock-free ring (`--bench-shm`, cap + ref) | **142.95 - 155.54 ns** mean (`p99: 200 ns`) | **6.43M - 7.00M ops/sec** |
+| **2. Live MCP Proxy Firewall** | Live JSON-RPC `tools/call` interception (`--guard-mcp`) | **60.45 - 64.60 us** / call (ref: `47.15 us`) | **15,480 - 16,541 calls/sec** |
+| **3. Python <-> C23 SHM IPC** | Lock-free 33,152B ring buffer (`--bench-shm`, cap + ref) | **740.7 - 963.7 ns** / op (`p99: 800 - 1,600 ns`) | **1.04M - 1.35M ops/sec** |
+| **4. C23 <-> C23 SHM IPC** | Cross-process lock-free ring (`--bench-shm`, cap + ref) | **141.83 - 155.54 ns** mean (`p99: 200 ns`) | **6.43M - 7.05M ops/sec** |
 | **5. Native C23 In-Process Floor** | Compiled C23 filesystem membrane check (`--emit-c`) | **225.26 ns** / op (ref: `232.58 ns`) | **4,400,000 ops/sec** |
 | **6. Offline Merkle Replay (`E_up`)** | Full chain + state replay + `O(log N)` proof (`cqur-replay`) | **27.38 us** / receipt (`N=1,000`) | **36,523 receipts/sec** |
 
-> **Security-vs-Latency Note:** Pure SHM policy verdicts stay sub-microsecond (`142.95 - 155.54 ns` C23<->C23, `797 - 964 ns` Python<->C23). Real OS-kernel symlink/junction path resolution (`GetFinalPathNameByHandleA` on Windows NTFS / `open(O_NOFOLLOW)` + `realpath` on POSIX) adds OS handle overhead (`35.35 us` SHM+Path, `~55 - 59 us` standalone `cqur_open_confined`) to eliminate symlink escapes and TOCTOU races.
+> **Security-vs-Latency Note:** Pure SHM policy verdicts stay sub-microsecond (`141.83 - 155.54 ns` C23<->C23, `740.7 - 963.7 ns` Python<->C23). Real OS-kernel symlink/junction path resolution (`GetFinalPathNameByHandleA` on Windows NTFS / `open(O_NOFOLLOW)` + `realpath` on POSIX) adds OS handle overhead (`33.35 - 35.31 us` SHM+Path, `~55 - 59 us` standalone `cqur_open_confined`) to eliminate symlink escapes and TOCTOU races.
 
 ---
 
@@ -68,6 +68,10 @@ Run `python cqurc.py --bench`, `python cqurc.py --preset blender --bench-shm`, o
 3. **Ascending Merkle-Chained Audit Ledger & Offline Replay (`C-qUR-Merkle.v1`):**
    * `--audit <log.jsonl>` & `--verify-audit <log.jsonl>`: `E_up` Merkle-chained `SHA-256` execution receipts (`ALLOWED`, `SEALED`, `DENIED`, `ROOT_ESCAPE`, `REFRACTORY`) capturing pre-execution capability state.
    * `cqur-replay <log-or-hash>` / `cqurc --replay <log-or-hash>`: Offline deterministic replay verifier with `O(log N)` Merkle inclusion proofs, external root anchoring (`--anchor-out` / `--expect-root`), and compact `E_up` context-packet folding (`--fold`).
+   * **v1.2.1 Highlights:**
+     * **K=4 Non-Bleeding Multi-Lane SHM Matrix (`multilane_shm.py`, `cqur_multilane_shm.h`):** 4 disjoint SPSC lanes (`Explore`, `Verify`, `Compact`, `Actuate`) mediated by `CqurGateFulcrum` with forward-only DAG enforcement, H-05 linear double-spend prevention, and sibling taint isolation.
+     * **Concurrent-Safe Atomic State Persistence (`mcp_proxy.py`):** Per-canonical-path locking, unique `<pid>.<tid>.<seq>` temp files, jittered `os.replace` retry on Windows `PermissionError`, and fail-closed lock timeout (0 errors across 8-thread / 200-write race stress).
+     * **Verification Coverage:** `113/113` unit tests (`-W error::ResourceWarning`), `81/81` files `PREFLIGHT_SEALED`, and `9/9` adversarial stress gauntlets.
    * **v1.1.0 Model Upgrades (Safe & Capable for Everyone):**
      * **Monotonic `E_down` Attenuation (`--attenuate`):** Mint strictly narrower child agent policies (`--max-band`, `--sub-root`, `--max-refractory`, `--allow-tools`); any widening attempt fails closed.
      * **Automatic Taint-Triggered Band Latch:** Reading untrusted tool output containing prompt-injection signatures automatically latches the session to read-only band `0` until a human reviews.
@@ -91,7 +95,7 @@ Run `python cqurc.py --bench`, `python cqurc.py --preset blender --bench-shm`, o
 * [WHITEPAPER.md](WHITEPAPER.md) -- **Bounded Latent Autonomy** (Whitepaper v1.2, architecture, SHM ABI, Merkle ledger, empirical `p99` tables, security boundaries, worked trace).
 * [SPEC.md](SPEC.md) -- Formal EBNF grammar, `H-00`..`H-05` invariant axioms, `C-qUR-IR.v0.1` schema, SHM binary ABI, and `C-qUR-Merkle.v1` ledger spec.
 * [BENCHMARKS.md](BENCHMARKS.md) -- Multi-preset `p50`/`p95`/`p99` benchmarks, hostile SHM fuzzing matrix, and self-hosted closed-loop velocity scorecard.
-* [CITATION.cff](CITATION.cff) -- Academic/technical citation metadata (`cqur-lang` v1.2.0).
+* [CITATION.cff](CITATION.cff) -- Academic/technical citation metadata (`cqur-lang` v1.2.1).
 * Native self-hosting clean-room gate: `cqurc --sterilize` and `cqurc --install-hooks` (`examples/repo_sanitize.cqur`).
 
 ## License

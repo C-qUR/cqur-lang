@@ -24,7 +24,7 @@ from shm_ipc import emit_c23_shm_monitor, find_c23_toolchain, format_shm_benchma
 from sterilize_gate import format_sterilize_report, install_git_hooks, run_sterilize_gate
 from verify import run_self_test
 
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 REPO_DIR = Path(__file__).resolve().parent
 SHARED_DIR = Path(sys.prefix) / "share" / "cqur-lang"
 
