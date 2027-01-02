@@ -79,13 +79,14 @@ class TestSterilizationAudit(unittest.TestCase):
 
         from shm_ipc import find_c23_toolchain
         tc = find_c23_toolchain()
-        if tc and sys.platform == "win32":
+        if tc:
             kind, cc = tc
             with tempfile.TemporaryDirectory(dir=".") as td:
                 tdp = Path(td)
                 src = Path("hello.cqur").read_text(encoding="utf-8").replace("seal(heat <= 95)", "seal(heat <= 5)")
                 ir = verify_and_lower(Parser(tokenize(src)).parse_program())
-                cf, ef, inf = tdp / "s.c", tdp / "s.exe", tdp / "ok.txt"
+                exe_name = "s.exe" if sys.platform == "win32" else "s"
+                cf, ef, inf = tdp / "s.c", tdp / exe_name, tdp / "ok.txt"
                 cf.write_text(emit_c23(ir), encoding="utf-8"); inf.write_bytes(b"OK")
                 if kind == "msvc_vcvars":
                     cmd = f'"{cc}" >nul && cl /nologo /std:c11 /Fo:"{tdp}\\s.obj" /Fe:"{ef}" "{cf}" bcrypt.lib'
@@ -93,7 +94,7 @@ class TestSterilizationAudit(unittest.TestCase):
                 elif kind == "msvc_direct":
                     subprocess.run([cc, "/nologo", "/std:c11", f"/Fo:{tdp}\\s.obj", f"/Fe:{ef}", str(cf), "bcrypt.lib"], check=True, stdout=subprocess.DEVNULL)
                 else:
-                    subprocess.run([cc, "-std=c2x", "-O2", str(cf), "-lbcrypt", "-o", str(ef)], check=True)
+                    subprocess.run([cc, "-std=c2x", "-O2", str(cf)] + (["-lbcrypt"] if sys.platform == "win32" else []) + ["-o", str(ef)], check=True)
                 self.assertNotEqual(subprocess.run([str(ef), str(inf)], capture_output=True).returncode, 0)
 
 if __name__ == "__main__":

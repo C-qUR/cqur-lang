@@ -363,6 +363,35 @@ def verify_merkle_ledger(
         if policy_ir
         else {}
     )
+    policy_tools: Dict[str, Tuple[str, int]] = {}
+    if policy_ir:
+        membranes = policy_ir.get("membranes", [])
+        for eff in policy_ir.get("effects", []):
+            eband = int(eff["band"])
+            if membranes:
+                denied = False
+                allowed = False
+                for m in membranes:
+                    rules = m.get("rules", [])
+                    if rules:
+                        for r in rules:
+                            if not isinstance(r, dict):
+                                continue
+                            act = r.get("action")
+                            if act in ("allow", "deny") and int(r.get("band_min", 0)) <= eband <= int(r.get("band_max", 0)):
+                                if act == "deny":
+                                    denied = True
+                                elif act == "allow":
+                                    allowed = True
+                    else:
+                        if eband in m.get("denied_bands", []):
+                            denied = True
+                        if (not m.get("allowed_bands")) or (eband in m["allowed_bands"]):
+                            allowed = True
+                if denied or not allowed:
+                    continue
+            for op in eff.get("ops", []):
+                policy_tools[op["name"]] = (eff["name"], eband)
 
     for idx, raw in enumerate(lines, 1):
         try:
@@ -419,6 +448,18 @@ def verify_merkle_ledger(
                 raise MerkleLedgerError(
                     f"Capability state drift at seq {seq}: expected pre-counts {expected_counts}, got {rec_counts}"
                 )
+
+            if policy_ir and rec["verdict"] == "ALLOWED" and rec["effect"] not in ("DENIED", "SEAL"):
+                tname = str(rec.get("tool", ""))
+                if tname not in policy_tools:
+                    raise MerkleLedgerError(
+                        f"Offline policy replay violation at seq {seq}: tool '{tname}' is not permitted by policy"
+                    )
+                exp_eff, exp_band = policy_tools[tname]
+                if int(rec.get("band", -1)) != exp_band:
+                    raise MerkleLedgerError(
+                        f"Offline policy replay violation at seq {seq}: tool '{tname}' band {rec.get('band')} != policy band {exp_band}"
+                    )
 
             if policy_limits and rec["verdict"] == "ALLOWED" and rec["effect"] in policy_limits:
                 post_count = rec_counts.get(rec["effect"], 0) + 1

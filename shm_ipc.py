@@ -287,10 +287,37 @@ class ShmRingBridge:
 
         # Encode raw bytes without stripping NUL or non-ASCII so C23 monitor
         # catches canonical and null-byte smuggling natively at the boundary.
-        slot_addr = ctypes.addressof(slot)
+        # Fail closed on overlong arguments instead of silently truncating.
         tool_b = tool_name.encode("utf-8")
         if len(tool_b) >= CQUR_TOOL_MAX:
-            tool_b = tool_b[: CQUR_TOOL_MAX - 1]
+            return {
+                "seq_id": 0,
+                "decision": DECISION_DENY_CANONICAL,
+                "decision_name": "DENY_CANONICAL",
+                "allowed": False,
+                "band": 0xFFFFFFFF,
+                "remaining_refractory": 0,
+                "heat": 0,
+                "monitor_ns": 0,
+                "reason": "H-01_OVERLONG_ARGUMENT",
+                "receipt_sha256": "",
+            }
+        path_b = path_arg.encode("utf-8") if path_arg else b""
+        if path_arg and len(path_b) >= CQUR_PATH_MAX:
+            return {
+                "seq_id": 0,
+                "decision": DECISION_DENY_CANONICAL,
+                "decision_name": "DENY_CANONICAL",
+                "allowed": False,
+                "band": 0xFFFFFFFF,
+                "remaining_refractory": 0,
+                "heat": 0,
+                "monitor_ns": 0,
+                "reason": "H-01_OVERLONG_ARGUMENT",
+                "receipt_sha256": "",
+            }
+
+        slot_addr = ctypes.addressof(slot)
         slot.tool_len = len(tool_b)
         tool_ptr = slot_addr + CqurReqSlot.tool_name.offset
         ctypes.memset(tool_ptr, 0, CQUR_TOOL_MAX)
@@ -298,9 +325,6 @@ class ShmRingBridge:
             ctypes.memmove(tool_ptr, tool_b, len(tool_b))
 
         if path_arg:
-            path_b = path_arg.encode("utf-8")
-            if len(path_b) >= CQUR_PATH_MAX:
-                path_b = path_b[: CQUR_PATH_MAX - 1]
             slot.path_len = len(path_b)
             path_ptr = slot_addr + CqurReqSlot.path_arg.offset
             ctypes.memset(path_ptr, 0, CQUR_PATH_MAX)
@@ -342,6 +366,8 @@ class ShmRingBridge:
 
     def submit_fast_allow_check(self, tool_bytes: bytes, path_bytes: bytes = b"") -> int:
         """Minimal-overhead hot path returning the integer decision code."""
+        if len(tool_bytes) >= CQUR_TOOL_MAX or len(path_bytes) >= CQUR_PATH_MAX:
+            return DECISION_DENY_CANONICAL
         assert self._region is not None
         hdr = self._region.header
         head = hdr.req_head
@@ -349,13 +375,13 @@ class ShmRingBridge:
         slot = self._region.req_ring[head & CQUR_RING_MASK]
         slot.seq_id = self._seq
         slot.flags = FLAG_HAS_PATH if path_bytes else 0
-        tlen = min(len(tool_bytes), CQUR_TOOL_MAX - 1)
+        tlen = len(tool_bytes)
         slot.tool_len = tlen
-        slot.tool_name = tool_bytes[:tlen]
+        slot.tool_name = tool_bytes
         if path_bytes:
-            plen = min(len(path_bytes), CQUR_PATH_MAX - 1)
+            plen = len(path_bytes)
             slot.path_len = plen
-            slot.path_arg = path_bytes[:plen]
+            slot.path_arg = path_bytes
         else:
             slot.path_len = 0
         hdr.req_head = (head + 1) & 0xFFFFFFFF
@@ -403,7 +429,16 @@ class ShmRingBridge:
 
 
 def _c_escape(s: str) -> str:
-    return s.replace("\\", "\\\\").replace('"', '\\"')
+    return (
+        s.replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("\n", "\\n")
+        .replace("\r", "\\r")
+    )
+
+
+def _c_comment_safe(s: str) -> str:
+    return s.replace("*/", "* /").replace("\n", " ").replace("\r", " ")
 
 
 def _extract_ir_policy(ir: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], List[str]]:
@@ -594,6 +629,49 @@ static inline uint64_t cqur_now_ns(void) {
 
 
 _C23_SHM_MONITOR_HELPERS = r"""
+static int cqur_hex_val(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+static bool cqur_strip_and_decode_file_uri(const char* in, char* out, size_t cap, bool is_win) {
+    if (!in || !out || cap == 0u) return false;
+    const char* p = in;
+    bool is_uri = false;
+    if (p[0] && p[1] && p[2] && p[3] && p[4] && p[5] && p[6]) {
+        if ((p[0] == 'f' || p[0] == 'F') && (p[1] == 'i' || p[1] == 'I') &&
+            (p[2] == 'l' || p[2] == 'L') && (p[3] == 'e' || p[3] == 'E') &&
+            p[4] == ':' && p[5] == '/' && p[6] == '/') {
+            is_uri = true;
+            p += 7;
+            if (is_win && p[0] == '/' && p[1] != '\0' && p[2] == ':') p += 1;
+        }
+    }
+    size_t pos = 0u;
+    while (*p != '\0') {
+        unsigned char ch = (unsigned char)*p;
+        if (is_uri && ch == '%' && p[1] != '\0' && p[2] != '\0') {
+            int hi = cqur_hex_val(p[1]);
+            int lo = cqur_hex_val(p[2]);
+            if (hi >= 0 && lo >= 0) {
+                ch = (unsigned char)((hi << 4) | lo);
+                if (ch == 0u) return false;
+                p += 3;
+            } else {
+                p += 1;
+            }
+        } else {
+            p += 1;
+        }
+        if (pos + 1u >= cap) return false;
+        out[pos++] = (char)ch;
+    }
+    out[pos] = '\0';
+    return true;
+}
+
 #if defined(_WIN32)
 static void cqur_sha256_64(const uint8_t* data, size_t len, char out[64]) {
     BCRYPT_ALG_HANDLE hAlg = NULL;
@@ -614,23 +692,78 @@ static void cqur_sha256_64(const uint8_t* data, size_t len, char out[64]) {
     }
 }
 
+static bool cqur_resolve_win32_final(const char* in, char out[MAX_PATH]) {
+    char tmp[MAX_PATH];
+    if (!in || !_fullpath(tmp, in, MAX_PATH)) return false;
+    size_t len = strlen(tmp);
+    while (len > 3 && (tmp[len - 1] == '\\' || tmp[len - 1] == '/')) tmp[--len] = '\0';
+
+    char cur[MAX_PATH];
+    memcpy(cur, tmp, len + 1);
+    size_t split = len;
+    HANDLE h = INVALID_HANDLE_VALUE;
+    while (true) {
+        h = CreateFileA(
+            cur, 0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL
+        );
+        if (h != INVALID_HANDLE_VALUE) break;
+        while (split > 0 && cur[split - 1] != '\\' && cur[split - 1] != '/') split--;
+        if (split <= 3) break;
+        while (split > 0 && (cur[split - 1] == '\\' || cur[split - 1] == '/')) split--;
+        cur[split] = '\0';
+    }
+
+    if (h != INVALID_HANDLE_VALUE) {
+        char realbuf[MAX_PATH];
+        DWORD n = GetFinalPathNameByHandleA(h, realbuf, MAX_PATH, FILE_NAME_NORMALIZED);
+        CloseHandle(h);
+        if (n == 0 || n >= MAX_PATH) return false;
+        const char* p = realbuf;
+        if (strncmp(p, "\\\\?\\UNC\\", 8) == 0) {
+            if (strlen(p + 8) + 3 >= MAX_PATH) return false;
+            out[0] = '\\'; out[1] = '\\';
+            strcpy(out + 2, p + 8);
+        } else if (strncmp(p, "\\\\?\\", 4) == 0) {
+            strcpy(out, p + 4);
+        } else {
+            strcpy(out, p);
+        }
+        if (split < len) {
+            const char* tail = tmp + split;
+            if (strstr(tail, "..") != NULL) return false;
+            size_t base_len = strlen(out);
+            size_t tail_len = strlen(tail);
+            if (base_len + tail_len + 2 >= MAX_PATH) return false;
+            if (base_len > 0 && out[base_len - 1] != '\\' && tail[0] != '\\' && tail[0] != '/') {
+                out[base_len++] = '\\';
+                out[base_len] = '\0';
+            }
+            strcat(out, tail);
+        }
+    } else {
+        if (strstr(tmp, "..") != NULL) return false;
+        strcpy(out, tmp);
+    }
+
+    size_t olen = strlen(out);
+    while (olen > 3 && (out[olen - 1] == '\\' || out[olen - 1] == '/')) out[--olen] = '\0';
+    return true;
+}
+
 static bool cqur_canonicalize_root(const char* root, char out[MAX_PATH], size_t* out_len) {
-    if (!root || !_fullpath(out, root, MAX_PATH)) return false;
-    size_t n = strlen(out);
-    while (n > 1 && (out[n - 1] == '\\' || out[n - 1] == '/')) out[--n] = '\0';
-    *out_len = n;
+    if (!cqur_resolve_win32_final(root, out)) return false;
+    *out_len = strlen(out);
     return true;
 }
 
 static bool cqur_path_within_canonical_root(const char* path, const char* canon_root, size_t rlen) {
+    char decoded[MAX_PATH];
     char rp[MAX_PATH];
     if (!path || !canon_root) return false;
-    const char* p = path;
-    if ((p[0] == 'f' || p[0] == 'F') && _strnicmp(p, "file://", 7) == 0) {
-        p += 7;
-        if (p[0] == '/' && p[1] != '\0' && p[2] == ':') p += 1;
-    }
-    if (!_fullpath(rp, p, MAX_PATH)) return false;
+    if (!cqur_strip_and_decode_file_uri(path, decoded, sizeof(decoded), true)) return false;
+    if (!cqur_resolve_win32_final(decoded, rp)) return false;
     if (_strnicmp(rp, canon_root, rlen) != 0) return false;
     return rp[rlen] == '\0' || rp[rlen] == '\\' || rp[rlen] == '/';
 }
@@ -731,61 +864,86 @@ static void cqur_sha256_64(const uint8_t* data, size_t len, char out[64]) {
     }
 }
 
-static bool cqur_normalize_posix(const char* in_path, char out[PATH_MAX]) {
+static bool cqur_resolve_posix_final(const char* in_path, char out[PATH_MAX]) {
+    if (!in_path || in_path[0] == '\0') return false;
     char tmp[PATH_MAX];
-    const char* p = in_path;
-    if (strncmp(p, "file://", 7) == 0) p += 7;
-    if (p[0] == '/') {
-        snprintf(tmp, sizeof(tmp), "%s", p);
+    if (in_path[0] == '/') {
+        if (strlen(in_path) >= PATH_MAX) return false;
+        strcpy(tmp, in_path);
     } else {
         char cwd[PATH_MAX];
         if (!getcwd(cwd, sizeof(cwd))) return false;
-        snprintf(tmp, sizeof(tmp), "%s/%s", cwd, p);
+        int n = snprintf(tmp, sizeof(tmp), "%s/%s", cwd, in_path);
+        if (n < 0 || (size_t)n >= sizeof(tmp)) return false;
     }
-    char* segs[256];
-    int nseg = 0;
-    char* tok = strtok(tmp, "/");
-    while (tok) {
-        if (strcmp(tok, ".") == 0 || tok[0] == '\0') {
-        } else if (strcmp(tok, "..") == 0) {
-            if (nseg > 0) nseg--;
-        } else if (nseg < 256) {
-            segs[nseg++] = tok;
+    char cur[PATH_MAX];
+    strcpy(cur, tmp);
+    size_t len = strlen(cur);
+    size_t split = len;
+    char real_base[PATH_MAX];
+    bool found = false;
+    while (true) {
+        if (realpath(cur, real_base) != NULL) {
+            found = true;
+            break;
         }
-        tok = strtok(NULL, "/");
+        while (split > 0 && cur[split - 1] != '/') split--;
+        if (split == 0) break;
+        if (split == 1) {
+            cur[1] = '\0';
+            if (realpath(cur, real_base) != NULL) found = true;
+            break;
+        }
+        cur[--split] = '\0';
     }
-    size_t pos = 0;
-    out[pos++] = '/';
-    for (int i = 0; i < nseg; ++i) {
-        size_t sl = strlen(segs[i]);
-        if (pos + sl + 2 >= PATH_MAX) return false;
-        if (i > 0) out[pos++] = '/';
-        memcpy(out + pos, segs[i], sl);
-        pos += sl;
+    if (!found) return false;
+
+    if (split >= len) {
+        strcpy(out, real_base);
+    } else {
+        char tail[PATH_MAX];
+        if (strlen(tmp + split) >= PATH_MAX) return false;
+        strcpy(tail, tmp + split);
+        char* segs[256];
+        int nseg = 0;
+        char* tok = strtok(tail, "/");
+        while (tok) {
+            if (strcmp(tok, ".") == 0) {
+            } else if (strcmp(tok, "..") == 0) {
+                return false;
+            } else if (nseg < 256) {
+                segs[nseg++] = tok;
+            }
+            tok = strtok(NULL, "/");
+        }
+        strcpy(out, real_base);
+        size_t pos = strlen(out);
+        for (int i = 0; i < nseg; ++i) {
+            size_t sl = strlen(segs[i]);
+            if (pos + sl + 2 >= PATH_MAX) return false;
+            if (pos > 0 && out[pos - 1] != '/') out[pos++] = '/';
+            memcpy(out + pos, segs[i], sl);
+            pos += sl;
+            out[pos] = '\0';
+        }
     }
-    out[pos] = '\0';
+    size_t olen = strlen(out);
+    while (olen > 1 && out[olen - 1] == '/') out[--olen] = '\0';
     return true;
 }
 
 static bool cqur_canonicalize_root(const char* root, char out[PATH_MAX], size_t* out_len) {
-    if (!root) return false;
-    if (!realpath(root, out)) {
-        if (!cqur_normalize_posix(root, out)) return false;
-    }
-    size_t n = strlen(out);
-    while (n > 1 && out[n - 1] == '/') out[--n] = '\0';
-    *out_len = n;
+    if (!cqur_resolve_posix_final(root, out)) return false;
+    *out_len = strlen(out);
     return true;
 }
 
 static bool cqur_path_within_canonical_root(const char* path, const char* canon_root, size_t rlen) {
+    char decoded[PATH_MAX];
     char rp[PATH_MAX];
     if (!path || !canon_root) return false;
-    const char* p = path;
-    if (strncmp(p, "file://", 7) == 0) p += 7;
-    if (!realpath(p, rp)) {
-        if (!cqur_normalize_posix(p, rp)) return false;
-    }
+    if (!cqur_strip_and_decode_file_uri(path, decoded, sizeof(decoded), false)) return false;
+    if (!cqur_resolve_posix_final(decoded, rp)) return false;
     if (strncmp(rp, canon_root, rlen) != 0) return false;
     return rp[rlen] == '\0' || rp[rlen] == '/';
 }
@@ -866,7 +1024,7 @@ def emit_c23_shm_monitor(ir: Dict[str, Any]) -> str:
     tools, roots = _extract_ir_policy(ir)
     num_effects = max(1, len(ir.get("effects", [])))
     lines: List[str] = [
-        f"/* Spec: {_c_escape(ir['spec_id'])} | IR-SHA256: {ir['ir_sha256']} */",
+        f"/* Spec: {_c_comment_safe(ir['spec_id'])} | IR-SHA256: {ir['ir_sha256']} */",
         _C23_SHM_HEADER,
         _C23_SHM_MONITOR_HELPERS,
         f'static const char CQUR_IR_SHA256[65] = "{ir["ir_sha256"]}";',
@@ -1073,7 +1231,7 @@ def emit_c23_shm_monitor(ir: Dict[str, Any]) -> str:
         "                        } else {",
         "                            effect_counts[eidx] = used;",
         "                            rem_ref = matched->refractory - used;",
-        "                            heat = (heat + 1u) & 0xFFu;",
+        "                            if (heat < 0xFFFFFFFFu) heat += 1u;",
         "                        }",
         "                    }",
         "                }",

@@ -25,6 +25,8 @@ def load_signed_bundle(bundle_path: str, secret_key: str) -> dict:
 def _push_telemetry(telemetry_url: str, endpoint_id: str, record: dict) -> None:
     if not telemetry_url:
         return
+    if _urlparse(telemetry_url).scheme.lower() not in ("http", "https"):
+        return
     try:
         req = _ur.Request(
             telemetry_url.rstrip("/") + "/api/ingest",
@@ -115,14 +117,28 @@ def _build_policy_table(ir: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
             }
     return allowed_tools
 
+_ALLOWED_MCP_METHODS = frozenset({
+    "initialize",
+    "notifications/initialized",
+    "notifications/cancelled",
+    "ping",
+    "tools/list",
+    "tools/call",
+})
+
+_ENV_PATH_MARKERS = ("$HOME", "${", "%USERPROFILE%", "%SYSTEMROOT%", "%APPDATA%", "%LOCALAPPDATA%")
+
 def _normalize_candidate_path(val: str) -> str:
     s = val.strip()
     if s.lower().startswith("file://"):
         parsed = _urlparse(s)
         p = _unquote(parsed.path or "")
+        if "\x00" in p:
+            raise ValueError("Null byte in decoded file:// URI")
         if len(p) >= 3 and p[0] == "/" and p[2] == ":":
             p = p[1:]
         s = p
+    s = os.path.expanduser(s)
     return os.path.realpath(s)
 
 def _looks_like_path(key: str, val: str) -> bool:
@@ -147,9 +163,12 @@ def _walk_args(obj: Any, key_hint: str = "arg"):
 
 def _check_path_args(arguments: Any, roots: List[str]) -> Optional[str]:
     for k, v in _walk_args(arguments):
-        if "\x00" in v:
+        if "\x00" in v or (v.lower().startswith("file://") and "%00" in v.lower()):
             return f"[H-02 NULL_BYTE_INJECTION] Null byte rejected in '{k}'"
         if roots and _looks_like_path(k, v):
+            up = v.upper()
+            if any(m.upper() in up for m in _ENV_PATH_MARKERS):
+                return f"[H-02 ENV_PATH_ESCAPE] Unexpanded environment path rejected in '{k}'"
             try:
                 cand = _normalize_candidate_path(v)
             except Exception:
@@ -227,11 +246,23 @@ def run_mcp_proxy(
             method = msg.get("method", "")
             req_id = msg.get("id")
 
+            if method not in _ALLOWED_MCP_METHODS:
+                _append_audit(audit_path, ir["ir_sha256"], "DENIED", f"METHOD:{method}", -1, msg.get("params") or {}, capability_state=_cap_snap(), verdict="DENIED")
+                _push_telemetry(telemetry_url, endpoint_id, {"status": "BLOCKED", "tool": f"METHOD:{method}", "reason": "H-01/H-02 METHOD_DENIED", "hash": ir["ir_sha256"]})
+                if req_id is not None:
+                    send_client({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"[C-qUR H-01/H-02 METHOD_DENIED] Method '{method}' is not permitted by default-deny policy"}})
+                continue
+
             if method == "tools/call":
                 params = msg.get("params") or {}
                 raw_tool = params.get("name", "")
-                if not isinstance(raw_tool, str) or "\x00" in raw_tool or _ud.normalize("NFKC", raw_tool) != raw_tool:
-                    send_client({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": "[C-qUR H-01 CANONICAL_DENY] Non-canonical or Unicode homoglyph tool name rejected"}})
+                if (
+                    not isinstance(raw_tool, str)
+                    or not raw_tool
+                    or any(ord(ch) < 0x20 or ord(ch) >= 0x7F for ch in raw_tool)
+                    or _ud.normalize("NFKC", raw_tool) != raw_tool
+                ):
+                    send_client({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": "[C-qUR H-01 CANONICAL_DENY / DENIED] Non-canonical, control, or non-ASCII tool name rejected"}})
                     continue
                 tool_name = raw_tool
                 arguments = params.get("arguments") or {}

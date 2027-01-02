@@ -1,4 +1,4 @@
-import json, os, shutil
+import json, os, re, shlex, shutil, subprocess
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -13,11 +13,15 @@ verb pass_req(r: linear Req) -> Sealed @band(0) @uses(DefaultJail) {
 
 def default_client_configs() -> List[Path]:
     appdata = os.environ.get("APPDATA", "")
-    home = str(Path.home())
+    home = Path.home()
     candidates = [
         Path(appdata) / "Claude" / "claude_desktop_config.json" if appdata else None,
-        Path(home) / ".cursor" / "mcp.json",
+        home / "Library" / "Application Support" / "Claude" / "claude_desktop_config.json",
+        home / ".config" / "Claude" / "claude_desktop_config.json",
+        home / ".cursor" / "mcp.json",
         Path(appdata) / "Code" / "User" / "mcp.json" if appdata else None,
+        home / "Library" / "Application Support" / "Code" / "User" / "mcp.json",
+        home / ".config" / "Code" / "User" / "mcp.json",
         Path(appdata) / "anythingllm-desktop" / "storage" / "plugins" / "anythingllm_mcp_servers.json" if appdata else None,
     ]
     return [p for p in candidates if p is not None and p.exists()]
@@ -61,10 +65,15 @@ def wrap_mcp_config(config_path: Path, repo_dir: Path, audit_dir: Optional[Path]
         if "cqurc" in cmd_str.lower() or "hopperc" in cmd_str.lower():
             continue
         orig_args = [str(a) for a in cfg.get("args", [])]
-        full_child = " ".join([cmd_str] + orig_args).strip()
+        full_child = (
+            subprocess.list2cmdline([cmd_str] + orig_args)
+            if os.name == "nt"
+            else shlex.join([cmd_str] + orig_args)
+        )
+        safe_name = re.sub(r"[^A-Za-z0-9_-]", "_", name).strip("_") or "server"
         preset_name, policy_path = match_preset_for_server(name, repo_dir)
-        state_file = str((ad / f"{name}_state.json").resolve())
-        audit_file = str((ad / f"{name}_audit.jsonl").resolve())
+        state_file = str((ad / f"{safe_name}_state.json").resolve())
+        audit_file = str((ad / f"{safe_name}_audit.jsonl").resolve())
         new_cfg = dict(cfg)
         new_cfg["command"] = cqurc_bin
         new_cfg["args"] = [policy_path, "--guard-mcp", full_child, "--state", state_file, "--audit", audit_file]

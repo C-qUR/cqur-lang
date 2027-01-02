@@ -64,7 +64,8 @@ class TestHopperStress(unittest.TestCase):
             self.assertEqual(subprocess.run([str(exe_file)], capture_output=True).returncode, 2)
             self.assertEqual(subprocess.run([str(exe_file), str(empty_f)], capture_output=True).returncode, 2)
             self.assertEqual(subprocess.run([str(exe_file), str(over_f)], capture_output=True).returncode, 2)
-            self.assertEqual(subprocess.run([str(exe_file), r"..\hopper-lang-evil\x.txt"], capture_output=True).returncode, 2)
+            import os
+            self.assertEqual(subprocess.run([str(exe_file), os.path.join("..", "hopper-lang-evil", "x.txt")], capture_output=True).returncode, 2)
             ok_res = subprocess.run([str(exe_file), str(ok_f)], capture_output=True, text=True)
             self.assertEqual(ok_res.returncode, 0)
             self.assertIn("SEALED=1", ok_res.stdout)

@@ -2,7 +2,7 @@
 
 **Author:** C-qUR
 **Version:** 1.2 -- January 2027
-**Reference Implementation:** `cqur-lang` v1.0.1 (`hopper-secure-ai-suite` research suite)
+**Reference Implementation:** `cqur-lang` v1.0.2 (`hopper-secure-ai-suite` research suite)
 **Companion Documents:** [SPEC.md](SPEC.md) (formal EBNF, IR, ABI, and Merkle spec) | [BENCHMARKS.md](BENCHMARKS.md)
 **License:** MIT (open-source single-node core)
 

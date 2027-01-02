@@ -17,7 +17,7 @@ from shm_ipc import emit_c23_shm_monitor, format_shm_benchmark, run_shm_benchmar
 from sterilize_gate import format_sterilize_report, install_git_hooks, run_sterilize_gate
 from verify import run_self_test
 
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 REPO_DIR = Path(__file__).resolve().parent
 SHARED_DIR = Path(sys.prefix) / "share" / "cqur-lang"
 
@@ -204,13 +204,13 @@ def main() -> int:
         print(json.dumps(ir, indent=2))
     elif args.guard_mcp:
         try:
-            gcmd = shlex.split(args.guard_mcp, posix=False)
+            gcmd = shlex.split(args.guard_mcp, posix=(sys.platform != "win32"))
             return run_mcp_proxy(ir, gcmd, state_path=args.state, audit_path=args.audit)
         except HopperRuntimeError as exc:
             print(str(exc), file=sys.stderr); return 2
     elif args.run:
         try:
-            mcmd = shlex.split(args.mcp_cmd, posix=False) if args.mcp_cmd else None
+            mcmd = shlex.split(args.mcp_cmd, posix=(sys.platform != "win32")) if args.mcp_cmd else None
             print(json.dumps(run_governed_pipeline(ir, args.run, mcp_cmd=mcmd, state_path=args.state, audit_path=args.audit), indent=2))
         except HopperRuntimeError as exc:
             print(str(exc), file=sys.stderr); return 2

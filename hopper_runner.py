@@ -13,11 +13,18 @@ def verify_audit_log(audit_path: str) -> int:
         raise HopperRuntimeError(str(exc)) from exc
     return int(report["entries"])
 
+import re as _re
+
+_SEAL_CLAUSE_RE = _re.compile(r"^\s*(heat|bytes|band|\d+)\s*(<=|>=|==|!=|<|>)\s*(heat|bytes|band|\d+)\s*$")
+
 def _eval_seal(expr: str, ctx: Dict[str, int]) -> bool:
     for or_part in expr.split("||"):
         ok = True
         for atom in or_part.split("&&"):
-            lhs, op, rhs = atom.strip().split()
+            m = _SEAL_CLAUSE_RE.match(atom)
+            if not m:
+                raise HopperRuntimeError(f"[H-04 INVALID_SEAL_PREDICATE] Malformed clause '{atom.strip()}'")
+            lhs, op, rhs = m.group(1), m.group(2), m.group(3)
             lv = ctx[lhs] if lhs in ctx else int(lhs)
             rv = ctx[rhs] if rhs in ctx else int(rhs)
             cond = {"<=": lv <= rv, "<": lv < rv, ">=": lv >= rv, ">": lv > rv, "==": lv == rv, "!=": lv != rv}[op]

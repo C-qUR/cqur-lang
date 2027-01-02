@@ -36,6 +36,17 @@ def verify_and_lower(prog: HopperProgram) -> Dict[str, Any]:
         if a.name in atoms:
             raise InvariantError("H-02", "DUPLICATE_DECL", a.span, f"Duplicate atom '{a.name}'", "Give each atom a unique name.")
         atoms[a.name] = a
+    for a in prog.atoms:
+        for f in a.fields:
+            if f.type_expr.startswith("Slice<") and ".." in f.type_expr:
+                try:
+                    rng = f.type_expr.split(",", 1)[1].rstrip(">")
+                    lo, hi = rng.split("..", 1)
+                    min_b, max_b = int(lo), int(hi)
+                except ValueError:
+                    raise InvariantError("H-02", "INVALID_TYPE_BOUNDS", f.span, f"Malformed numeric type bounds in '{f.type_expr}'", "Use integer bounds like Slice<u8, 1..4096> and Band<0>.")
+                if not (1 <= min_b <= max_b <= 16777216):
+                    raise InvariantError("H-02", "INVALID_TYPE_BOUNDS", f.span, f"Slice bounds {min_b}..{max_b} outside safe range [1..16777216]", "Use integer bounds with 1 <= min <= max <= 16777216.")
     seen_intakes = set()
     for inc in prog.intakes:
         if inc.name in seen_intakes:
@@ -44,6 +55,8 @@ def verify_and_lower(prog: HopperProgram) -> Dict[str, Any]:
 
     ir_intakes: List[Dict[str, Any]] = []
     for inc in prog.intakes:
+        if inc.arg_index < 1:
+            raise InvariantError("H-02", "INVALID_ARG_INDEX", inc.span, f"Intake '{inc.name}' arg_index must be >= 1 (got {inc.arg_index})", "Use Arg<1> or higher so argv[0] is never read as intake payload.")
         if inc.target_atom not in atoms:
             raise InvariantError("H-02", "UNKNOWN_ATOM", inc.span, f"Intake '{inc.name}' targets unknown atom '{inc.target_atom}'", "Declare the target atom before intake.")
         atom_obj = atoms[inc.target_atom]
@@ -54,6 +67,8 @@ def verify_and_lower(prog: HopperProgram) -> Dict[str, Any]:
                     rng = f.type_expr.split(",", 1)[1].rstrip(">")
                     lo, hi = rng.split("..", 1)
                     min_b, max_b = int(lo), int(hi)
+                    if not (1 <= min_b <= max_b <= 16777216):
+                        raise InvariantError("H-02", "INVALID_TYPE_BOUNDS", f.span, f"Slice bounds {min_b}..{max_b} outside safe range [1..16777216]", "Use integer bounds with 1 <= min <= max <= 16777216.")
                 elif f.type_expr.startswith("Band<"):
                     atom_band = int(f.type_expr.split("<", 1)[1].rstrip(">"))
             except ValueError:
