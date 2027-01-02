@@ -102,7 +102,7 @@ def match_preset_for_server(
     return "safe-default", str(auto_file.resolve())
 
 def wrap_mcp_config(config_path: Path, repo_dir: Path, audit_dir: Optional[Path] = None) -> Dict[str, Any]:
-    raw = json.loads(config_path.read_text(encoding="utf-8"))
+    raw = json.loads(config_path.read_text(encoding="utf-8-sig"))
     servers = raw.get("mcpServers")
     if not isinstance(servers, dict):
         return {"config": str(config_path), "wrapped": 0, "servers": []}
@@ -155,7 +155,7 @@ def inspect_mcp_status(configs: Optional[List[Path]] = None) -> Dict[str, Any]:
     for cfg_path in targets:
         if not cfg_path.exists():
             continue
-        raw = json.loads(cfg_path.read_text(encoding="utf-8"))
+        raw = json.loads(cfg_path.read_text(encoding="utf-8-sig"))
         servers = raw.get("mcpServers") if isinstance(raw.get("mcpServers"), dict) else {}
         protected, unprotected = [], []
         for name, cfg in servers.items():

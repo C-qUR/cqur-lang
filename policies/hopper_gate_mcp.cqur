@@ -1,0 +1,11 @@
+spec "Examples.HopperGateMcp.v1"
+membrane GateBoundary { allow band 0..1; deny band 2..3; root "."; }
+atom GateProbe { payload: Slice<u8, 1..65536>, band: Band<0>, }
+extern "mcp:hopper-gate" effect HopperGateMcp @band(1) @refractory(2) {
+    op run_hopper_gate(target: Str) -> Str;
+    op read_hopper_files(paths: Str) -> Str;
+}
+intake gate_in(arg0: Arg<1>) -> GateProbe @uses(GateBoundary)
+verb inspect_gate(probe: linear GateProbe) -> Sealed @band(1) @uses(GateBoundary, HopperGateMcp) {
+    probe |> perform HopperGateMcp.run_hopper_gate(".") |> seal(heat <= 60 && bytes > 0)
+}

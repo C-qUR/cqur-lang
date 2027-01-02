@@ -1,3 +1,47 @@
+import subprocess, sys
+from typing import Any
+import ctypes as _ctypes, signal as _signal
+
+def _bind_child_os_jail(proc: subprocess.Popen) -> Any:
+    if sys.platform == "win32":
+        k32 = _ctypes.windll.kernel32
+        k32.CreateJobObjectW.restype = _ctypes.c_void_p
+        k32.CreateJobObjectW.argtypes = [_ctypes.c_void_p, _ctypes.c_wchar_p]
+        job = k32.CreateJobObjectW(None, None)
+        if not job:
+            return None
+        class _IO_COUNTERS(_ctypes.Structure):
+            _fields_ = [("r", _ctypes.c_uint64), ("w", _ctypes.c_uint64), ("o", _ctypes.c_uint64),
+                        ("rb", _ctypes.c_uint64), ("wb", _ctypes.c_uint64), ("ob", _ctypes.c_uint64)]
+        class _BASIC_LIMIT(_ctypes.Structure):
+            _fields_ = [("PerProcessUserTimeLimit", _ctypes.c_int64), ("PerJobUserTimeLimit", _ctypes.c_int64),
+                        ("LimitFlags", _ctypes.c_uint32), ("MinimumWorkingSetSize", _ctypes.c_size_t),
+                        ("MaximumWorkingSetSize", _ctypes.c_size_t), ("ActiveProcessLimit", _ctypes.c_uint32),
+                        ("Affinity", _ctypes.c_size_t), ("PriorityClass", _ctypes.c_uint32),
+                        ("SchedulingClass", _ctypes.c_uint32)]
+        class _EXT_LIMIT(_ctypes.Structure):
+            _fields_ = [("BasicLimitInformation", _BASIC_LIMIT), ("IoInfo", _IO_COUNTERS),
+                        ("ProcessMemoryLimit", _ctypes.c_size_t), ("JobMemoryLimit", _ctypes.c_size_t),
+                        ("PeakProcessMemoryUsed", _ctypes.c_size_t), ("PeakJobMemoryUsed", _ctypes.c_size_t)]
+        info = _EXT_LIMIT()
+        info.BasicLimitInformation.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        k32.SetInformationJobObject.argtypes = [_ctypes.c_void_p, _ctypes.c_int, _ctypes.c_void_p, _ctypes.c_uint32]
+        k32.SetInformationJobObject(job, 9, _ctypes.byref(info), _ctypes.sizeof(info))
+        k32.AssignProcessToJobObject.argtypes = [_ctypes.c_void_p, _ctypes.c_void_p]
+        k32.AssignProcessToJobObject(job, int(proc._handle))
+        return job
+    return None
+
+def _release_child_os_jail(proc: subprocess.Popen, job_handle: Any) -> None:
+    if sys.platform == "win32":
+        if job_handle:
+            _ctypes.windll.kernel32.CloseHandle(_ctypes.c_void_p(job_handle))
+    else:
+        try:
+            os.killpg(os.getpgid(proc.pid), _signal.SIGKILL)
+        except Exception:
+            pass
+
 import hashlib as _hl, hmac as _hm, queue as _queue, threading as _threading, time as _tm, urllib.request as _ur
 
 def load_signed_bundle(bundle_path: str, secret_key: str) -> dict:
@@ -349,14 +393,17 @@ def run_mcp_proxy(
                 },
             })
 
-    child = subprocess.Popen(
-        mcp_cmd,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        text=True,
-        encoding="utf-8",
-        bufsize=1,
-    )
+    popen_kwargs: Dict[str, Any] = {
+        "stdin": subprocess.PIPE,
+        "stdout": subprocess.PIPE,
+        "text": True,
+        "encoding": "utf-8",
+        "bufsize": 1,
+    }
+    if sys.platform != "win32":
+        popen_kwargs["start_new_session"] = True
+    child = subprocess.Popen(mcp_cmd, **popen_kwargs)
+    child_job = _bind_child_os_jail(child)
     assert child.stdin is not None and child.stdout is not None
 
     shipper = _TelemetryShipper(telemetry_url, endpoint_id)
@@ -567,5 +614,9 @@ def run_mcp_proxy(
             child.stdin.close()
         if child.stdout:
             child.stdout.close()
-        child.wait(timeout=5)
+        _release_child_os_jail(child, child_job)
+        try:
+            child.wait(timeout=5)
+        except Exception:
+            child.kill()
     return 0

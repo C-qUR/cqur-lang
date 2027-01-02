@@ -65,6 +65,21 @@ class TestUxPlugAndPlay(unittest.TestCase):
             self.assertEqual(pol_path.parent.resolve(), (aud / "policies").resolve())
             self.assertNotIn("readonly_site_packages", entry["command"])
 
+    def test_05_utf8_bom_mcp_config_is_handled_cleanly(self) -> None:
+        from auto_guard import inspect_mcp_status
+
+        with tempfile.TemporaryDirectory(dir=".") as td:
+            tdp = Path(td)
+            cfg = tdp / "bom_mcp.json"
+            aud = tdp / "aud"
+            payload = json.dumps({"mcpServers": {"bom-srv": {"command": "python", "args": ["s.py"]}}})
+            cfg.write_bytes(b"\xef\xbb\xbf" + payload.encode("utf-8"))
+            st = inspect_mcp_status([cfg])
+            self.assertEqual(st["configs_found"], 1)
+            self.assertEqual(st["clients"][0]["unprotected"], ["bom-srv"])
+            res = wrap_mcp_config(cfg, Path(".").resolve(), audit_dir=aud)
+            self.assertEqual(res["wrapped"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

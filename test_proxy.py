@@ -47,5 +47,74 @@ class TestMcpProxy(unittest.TestCase):
             self.assertIn("REFRACTORY", resps[7]["error"]["message"])
             self.assertEqual(verify_audit_log(str(aud)), 5)
 
+    def test_02_os_jail_binds_and_releases_child_process(self):
+        from mcp_proxy import _bind_child_os_jail, _release_child_os_jail
+
+        kwargs = {"stdin": subprocess.PIPE, "stdout": subprocess.PIPE}
+        if sys.platform != "win32":
+            kwargs["start_new_session"] = True
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], **kwargs)
+        job = None
+        try:
+            job = _bind_child_os_jail(child)
+            if sys.platform == "win32":
+                self.assertIsNotNone(job)
+            _release_child_os_jail(child, job)
+            job = None
+            rc = child.wait(timeout=5)
+            self.assertIsNotNone(rc)
+        finally:
+            if job is not None:
+                _release_child_os_jail(child, job)
+            if child.stdin:
+                child.stdin.close()
+            if child.stdout:
+                child.stdout.close()
+            if child.poll() is None:
+                child.kill()
+                child.wait(timeout=5)
+
+    def test_03_auto_shm_and_no_shm_flag_behavior(self):
+        import argparse
+        from unittest import mock
+        import cqurc
+
+        dummy_ir = {"spec_id": "Test.AutoShm.v1", "ir_sha256": "0" * 64}
+        base_args = dict(state=None, audit=None, telemetry_url="", endpoint_id="ep-test")
+
+        # --no-shm bypasses ShmPolicyMonitor and passes shm_bridge=None
+        args_no_shm = argparse.Namespace(no_shm=True, **base_args)
+        with mock.patch.object(cqurc, "find_c23_toolchain", return_value=("gcc", "gcc")) as m_tc, \
+             mock.patch.object(cqurc, "run_mcp_proxy", return_value=0) as m_proxy:
+            rc = cqurc._run_guarded_mcp_auto_shm(dummy_ir, ["srv"], args_no_shm)
+            self.assertEqual(rc, 0)
+            m_tc.assert_not_called()
+            self.assertIsNone(m_proxy.call_args.kwargs["shm_bridge"])
+
+        # Auto-SHM enabled starts monitor, forwards bridge, and stops monitor in finally
+        args_auto = argparse.Namespace(no_shm=False, **base_args)
+        fake_bridge = object()
+        fake_mon = mock.MagicMock()
+        fake_mon.start.return_value = fake_bridge
+        with mock.patch.object(cqurc, "find_c23_toolchain", return_value=("gcc", "gcc")), \
+             mock.patch("shm_ipc.ShmPolicyMonitor", return_value=fake_mon) as m_cls, \
+             mock.patch.object(cqurc, "run_mcp_proxy", return_value=0) as m_proxy:
+            rc = cqurc._run_guarded_mcp_auto_shm(dummy_ir, ["srv"], args_auto)
+            self.assertEqual(rc, 0)
+            m_cls.assert_called_once_with(dummy_ir)
+            fake_mon.start.assert_called_once_with()
+            self.assertIs(m_proxy.call_args.kwargs["shm_bridge"], fake_bridge)
+            fake_mon.stop.assert_called_once_with()
+
+        # Monitor startup failure degrades cleanly to Python proxy (shm_bridge=None)
+        bad_mon = mock.MagicMock()
+        bad_mon.start.side_effect = RuntimeError("compile failed")
+        with mock.patch.object(cqurc, "find_c23_toolchain", return_value=("gcc", "gcc")), \
+             mock.patch("shm_ipc.ShmPolicyMonitor", return_value=bad_mon), \
+             mock.patch.object(cqurc, "run_mcp_proxy", return_value=0) as m_proxy:
+            rc = cqurc._run_guarded_mcp_auto_shm(dummy_ir, ["srv"], args_auto)
+            self.assertEqual(rc, 0)
+            self.assertIsNone(m_proxy.call_args.kwargs["shm_bridge"])
+
 if __name__ == "__main__":
     unittest.main()

@@ -46,6 +46,34 @@ def _resolve_source(source: str | None, preset: str | None) -> str:
     assert source is not None
     return Path(source).read_text(encoding="utf-8")
 
+def _run_guarded_mcp_auto_shm(ir: dict, mcp_cmd: list, args: argparse.Namespace) -> int:
+    mon = None
+    bridge = None
+    if not getattr(args, "no_shm", False) and find_c23_toolchain() is not None:
+        try:
+            from shm_ipc import ShmPolicyMonitor
+            mon = ShmPolicyMonitor(ir)
+            bridge = mon.start()
+        except Exception:
+            mon = None
+            bridge = None
+    try:
+        return run_mcp_proxy(
+            ir,
+            mcp_cmd,
+            state_path=args.state,
+            audit_path=args.audit,
+            telemetry_url=(args.telemetry_url or None),
+            endpoint_id=args.endpoint_id,
+            shm_bridge=bridge,
+        )
+    finally:
+        if mon is not None:
+            try:
+                mon.stop()
+            except Exception:
+                pass
+
 def main() -> int:
     ap = argparse.ArgumentParser(prog="cqurc", description=f"C-qUR Language Compiler v{VERSION}")
     ap.add_argument("source", nargs="?", help="Path to .cqur source file")
@@ -96,6 +124,7 @@ def main() -> int:
     ap.add_argument("--emit-blood", metavar="OUT_BLOOD", help="Write Blood algebraic-effect source file")
     ap.add_argument("--run", metavar="INPUT_FILE", help="Execute governed pipeline on INPUT_FILE")
     ap.add_argument("--guard-mcp", metavar="MCP_CMD", help="Run live stdio JSON-RPC 2.0 proxy firewall over MCP_CMD")
+    ap.add_argument("--no-shm", action="store_true", help="Disable automatic C23 SHM reference monitor acceleration for --guard-mcp")
     ap.add_argument("--mcp-cmd", metavar="CMD", help="Stdio MCP server command for perform stages")
     ap.add_argument("--state", metavar="STATE_JSON", help="Persistent cross-process refractory state JSON")
     ap.add_argument("--audit", metavar="AUDIT_JSONL", help="Append hash-chained JSONL audit entries")
@@ -201,7 +230,7 @@ def main() -> int:
             print(f"C-qUR-BUNDLE-OK: {ir['spec_id']} (ir={ir['ir_sha256'][:16]})")
             return 0
         if args.guard_mcp:
-            return run_mcp_proxy(ir, shlex.split(args.guard_mcp, posix=(sys.platform != "win32")), state_path=args.state, audit_path=args.audit, telemetry_url=(args.telemetry_url or None), endpoint_id=args.endpoint_id)
+            return _run_guarded_mcp_auto_shm(ir, shlex.split(args.guard_mcp, posix=(sys.platform != "win32")), args)
 
     if args.verify_audit:
         try:
@@ -354,7 +383,7 @@ def main() -> int:
     elif args.guard_mcp:
         try:
             gcmd = shlex.split(args.guard_mcp, posix=(sys.platform != "win32"))
-            return run_mcp_proxy(ir, gcmd, state_path=args.state, audit_path=args.audit, telemetry_url=(args.telemetry_url or None), endpoint_id=args.endpoint_id)
+            return _run_guarded_mcp_auto_shm(ir, gcmd, args)
         except HopperRuntimeError as exc:
             print(str(exc), file=sys.stderr); return 2
     elif args.run:
