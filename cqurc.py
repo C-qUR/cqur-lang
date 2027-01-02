@@ -1,6 +1,6 @@
 import argparse, json, shlex, sys
 from pathlib import Path
-from attenuate import AttenuationError, attenuate_ir, verify_attenuation_lineage
+from attenuate import AttenuationError, _compute_ir_sha256, attenuate_ir, verify_attenuation_lineage
 from auto_guard import DEFAULT_POLICY, default_client_configs, inspect_mcp_status, restore_mcp_config, wrap_mcp_config, write_starter_policy
 from bandpass_checker import InvariantError, verify_and_lower
 from bench_runner import run_benchmark
@@ -18,7 +18,7 @@ from shm_ipc import emit_c23_shm_monitor, find_c23_toolchain, format_shm_benchma
 from sterilize_gate import format_sterilize_report, install_git_hooks, run_sterilize_gate
 from verify import run_self_test
 
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 REPO_DIR = Path(__file__).resolve().parent
 SHARED_DIR = Path(sys.prefix) / "share" / "cqur-lang"
 
@@ -65,6 +65,8 @@ def main() -> int:
     ap.add_argument("--max-refractory", type=int, default=None, help="Lower refractory cap for --attenuate")
     ap.add_argument("--allow-tools", default=None, metavar="CSV", help="Comma-separated subset of tools for --attenuate")
     ap.add_argument("--out", default=None, metavar="PATH", help="Optional output file for --attenuate")
+    ap.add_argument("--ir-file", default=None, metavar="IR_JSON", help="Load and execute a pre-compiled or attenuated C-qUR-IR JSON file")
+    ap.add_argument("--parent", default=None, metavar="CQUR_OR_PRESET", help="Verify --ir-file lineage against parent .cqur or preset")
     ap.add_argument("--receipt", metavar="RECEIPT_HASH", help="Optional receipt hash/prefix to reconstruct with --replay")
     ap.add_argument("--expect-root", metavar="HASH_OR_FILE", help="Verify final Merkle root matches pinned hash or anchor file")
     ap.add_argument("--anchor-out", metavar="PATH", help="Write verified final Merkle root anchor to PATH")
@@ -264,29 +266,46 @@ def main() -> int:
         print(format_shm_benchmark(run_shm_benchmark(b_src, b_lbl)))
         return 0
 
-    if not args.source and not args.preset:
-        print(f"cqur-lang v{VERSION} -- Deterministic MCP Proxy Firewall & Governance Compiler")
-        print("Works out of the box on Windows, macOS, and Linux (zero runtime dependencies).")
-        print("")
-        print("Quickstart:")
-        print("  cqurc --doctor       Check your system & detect AI clients")
-        print("  cqurc --demo         Live allowed vs blocked attack demo")
-        print("  cqurc --redteam      Run 6 adversarial firewall attacks")
-        print("  cqurc --init         Create a starter cqur_policy.cqur file")
-        print("  cqurc --status       Inspect detected MCP client configs")
-        print("  cqurc --auto-guard   Protect Claude Desktop, Cursor, VS Code, AnythingLLM")
-        print("  cqurc --restore-mcp  Undo --auto-guard from .bak backups")
-        print("  cqurc --help         Show all commands and options")
-        return 0
+    if args.ir_file:
+        from mcp_proxy import _strict_json_loads
+        try:
+            ir = _strict_json_loads(Path(args.ir_file).read_text(encoding="utf-8"))
+            if not isinstance(ir, dict) or _compute_ir_sha256(ir) != ir.get("ir_sha256"):
+                print("[C-qUR-IR-ERR] IR integrity check failed (ir_sha256 mismatch)", file=sys.stderr)
+                return 2
+            if args.parent:
+                presets = {"blender", "fs", "git", "mcp", "sanitize", "safe-default"}
+                p_src = _resolve_source(None, args.parent) if args.parent in presets else _resolve_source(args.parent, None)
+                parent_ir = verify_and_lower(Parser(tokenize(p_src)).parse_program())
+                verify_attenuation_lineage(parent_ir, ir)
+            label = str(args.ir_file)
+        except (AttenuationError, LexerError, ParseError, InvariantError, ValueError, OSError) as exc:
+            print(f"[C-qUR-IR-ERR] {exc}", file=sys.stderr)
+            return 2
+    else:
+        if not args.source and not args.preset:
+            print(f"cqur-lang v{VERSION} -- Deterministic MCP Proxy Firewall & Governance Compiler")
+            print("Works out of the box on Windows, macOS, and Linux (zero runtime dependencies).")
+            print("")
+            print("Quickstart:")
+            print("  cqurc --doctor       Check your system & detect AI clients")
+            print("  cqurc --demo         Live allowed vs blocked attack demo")
+            print("  cqurc --redteam      Run 6 adversarial firewall attacks")
+            print("  cqurc --init         Create a starter cqur_policy.cqur file")
+            print("  cqurc --status       Inspect detected MCP client configs")
+            print("  cqurc --auto-guard   Protect Claude Desktop, Cursor, VS Code, AnythingLLM")
+            print("  cqurc --restore-mcp  Undo --auto-guard from .bak backups")
+            print("  cqurc --help         Show all commands and options")
+            return 0
 
-    src_text = _resolve_source(args.source, args.preset)
-    label = f"preset:{args.preset}" if args.preset else str(args.source)
-    try:
-        prog = Parser(tokenize(src_text)).parse_program()
-        ir = verify_and_lower(prog)
-    except (LexerError, ParseError, InvariantError) as exc:
-        print(str(exc), file=sys.stderr)
-        return 1
+        src_text = _resolve_source(args.source, args.preset)
+        label = f"preset:{args.preset}" if args.preset else str(args.source)
+        try:
+            prog = Parser(tokenize(src_text)).parse_program()
+            ir = verify_and_lower(prog)
+        except (LexerError, ParseError, InvariantError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
 
     if args.attenuate:
         try:

@@ -218,6 +218,8 @@ def _normalize_capability_state(capability_state: Optional[Dict[str, Any]], ir_s
     }
     if src.get("shm_receipt"):
         out["shm_receipt"] = str(src["shm_receipt"])
+    if "taint_latched" in src:
+        out["taint_latched"] = bool(src["taint_latched"])
     return out
 
 
@@ -365,6 +367,8 @@ def verify_merkle_ledger(
     expected_counts: Optional[Dict[str, int]] = None
     records: List[Dict[str, Any]] = []
     merkle_entries = 0
+    prev_ts: Optional[str] = None
+    seen_taint_latch = False
 
     policy_ir_sha = policy_ir["ir_sha256"] if policy_ir else None
     policy_limits = (
@@ -482,6 +486,23 @@ def verify_merkle_ledger(
             )
             if calc_receipt != rec["receipt_hash"]:
                 raise MerkleLedgerError(f"Receipt commitment tampered at seq {seq}")
+
+            ts_str = str(rec["timestamp"])
+            if prev_ts is not None and ts_str < prev_ts:
+                raise MerkleLedgerError(f"Temporal monotonicity violation at seq {seq}: {ts_str} < {prev_ts}")
+            prev_ts = ts_str
+
+            if (
+                seen_taint_latch
+                and rec["verdict"] == "ALLOWED"
+                and rec["effect"] not in ("DENIED", "SEAL", "INBOUND_GUARD")
+                and int(rec.get("band", 0)) > 0
+            ):
+                raise MerkleLedgerError(
+                    f"Causal taint-latch violation at seq {seq}: ALLOWED band {rec.get('band')} after TAINT_FLAGGED"
+                )
+            if rec["verdict"] in ("TAINT_FLAGGED", "TAINT_LATCHED"):
+                seen_taint_latch = True
 
             receipt_hashes.append(calc_receipt)
             calc_root = tree.append(calc_receipt)

@@ -2,7 +2,7 @@
 
 **Author:** C-qUR
 **Version:** 1.2 -- January 2027
-**Reference Implementation:** `cqur-lang` v1.1.0 (`hopper-secure-ai-suite` research suite)
+**Reference Implementation:** `cqur-lang` v1.1.1 (`hopper-secure-ai-suite` research suite)
 **Companion Documents:** [SPEC.md](SPEC.md) (formal EBNF, IR, ABI, and Merkle spec) | [BENCHMARKS.md](BENCHMARKS.md)
 **License:** MIT (open-source single-node core)
 
@@ -252,7 +252,7 @@ Verified 1,000-entry ascending `E_up` Merkle root checkpoint:
 
 | Verification Gate | Command / Artifact | Verified Outcome |
 | :--- | :--- | :--- |
-| Full Unit & E2E Test Suite | `python -W error::ResourceWarning -m unittest discover -v -p "test_*.py"` | **87/87 passing** (0 skips on Windows and Linux CI, 0 `ResourceWarning`s; includes `test_gauntlet_storm.py`, `test_hardening_v102.py`, `test_l4_frontiers.py`, `test_ux_plug_and_play.py`, and `test_v110_architecture.py`) |
+| Full Unit & E2E Test Suite | `python -W error::ResourceWarning -m unittest discover -v -p "test_*.py"` | **93/93 passing** (0 skips on Windows and Linux CI, 0 `ResourceWarning`s; includes `test_gauntlet_storm.py`, `test_hardening_v102.py`, `test_l4_frontiers.py`, `test_ux_plug_and_play.py`, `test_v110_architecture.py`, and `test_4d_audit_v111.py`) |
 | Zero-Trust Self-Verification | `cqurc.py --self-test` | **5/5 passing** (`INV-01` ASCII, `INV-02` IR hash, `INV-03` negative band rejection, `INV-04` C23/MCP/Blood emit, `INV-05` live proxy) |
 | Live Adversarial Red-Team Gauntlet | `cqurc.py --redteam` | **6/6 attacks defeated** (sibling-prefix root escape, NUL-byte truncation, zero-width Unicode homoglyph, duplicate JSON key smuggling, JSON-RPC batch smuggling, audit ledger tamper) |
 | Track B Live C23 SHM & Hostile Fuzz Suite | `test_shm_ipc.py` | **8/8 passing** (ABI `33,152B` layout, exact FIPS 180-4 SHA-256 parity, H-01/H-02/H-03 enforcement, 209-call ring wraparound, `mcp_proxy` delegation, 6/6 hostile producer vectors: unterminated `tool_name[64]`/`path_arg[256]`, out-of-bounds `req_head`/`resp_tail`, startup & mid-session `ir_sha256` tampering, multi-preset `p99` reporting) |

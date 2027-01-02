@@ -215,6 +215,64 @@ def _check_path_args(arguments: Any, roots: List[str]) -> Optional[str]:
                 return f"[H-02 ROOT_ESCAPE] Argument '{k}={v}' escapes membrane roots {roots}"
     return None
 
+def _load_state(sp: Optional[Path], ir_sha256: str) -> tuple[Dict[str, int], bool, int]:
+    if not sp or not sp.exists():
+        return {}, False, 3
+    try:
+        data = json.loads(sp.read_text(encoding="utf-8"))
+    except Exception:
+        return {}, False, 3
+    if data.get("ir_sha256") != ir_sha256:
+        return {}, False, 3
+    counts = {str(k): int(v) for k, v in data.get("counts", {}).items()}
+    taint = bool(data.get("taint_latched", False))
+    max_b = int(data.get("active_max_band", 0 if taint else 3))
+    if taint:
+        max_b = 0
+    return counts, taint, max_b
+
+def _save_state_atomic(
+    sp: Optional[Path],
+    ir_sha256: str,
+    counts: Dict[str, int],
+    taint_latched: bool,
+    active_max_band: int,
+) -> None:
+    if not sp:
+        return
+    sp.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = sp.with_suffix(sp.suffix + ".lock")
+    lock_fd: Optional[int] = None
+    for _ in range(50):
+        try:
+            lock_fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            break
+        except FileExistsError:
+            try:
+                if _tm.time() - lock_path.stat().st_mtime > 10.0:
+                    lock_path.unlink(missing_ok=True)
+                    continue
+            except OSError:
+                pass
+            _tm.sleep(0.01)
+    try:
+        payload = json.dumps({
+            "ir_sha256": ir_sha256,
+            "counts": counts,
+            "taint_latched": taint_latched,
+            "active_max_band": active_max_band,
+        }, sort_keys=True) + "\n"
+        tmp_path = sp.with_suffix(sp.suffix + f".tmp.{os.getpid()}")
+        tmp_path.write_text(payload, encoding="utf-8")
+        os.replace(tmp_path, sp)
+    finally:
+        if lock_fd is not None:
+            os.close(lock_fd)
+            try:
+                lock_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
 def run_mcp_proxy(
     ir: Dict[str, Any],
     mcp_cmd: List[str],
@@ -236,11 +294,7 @@ def run_mcp_proxy(
             if _rp not in policy_roots:
                 policy_roots.append(_rp)
     sp = Path(state_path) if state_path else None
-    counts: Dict[str, int] = (
-        json.loads(sp.read_text(encoding="utf-8")).get("counts", {})
-        if (sp and sp.exists() and json.loads(sp.read_text(encoding="utf-8")).get("ir_sha256") == ir["ir_sha256"])
-        else {}
-    )
+    counts, taint_latched, active_max_band = _load_state(sp, ir["ir_sha256"])
 
     def _cap_snap(shm_receipt: str = "") -> Dict[str, Any]:
         snap: Dict[str, Any] = {
@@ -250,12 +304,11 @@ def run_mcp_proxy(
             "refractory_limits": refractory_limits,
             "roots": policy_roots,
         }
+        if taint_latched:
+            snap["taint_latched"] = True
         if shm_receipt:
             snap["shm_receipt"] = shm_receipt
         return snap
-
-    taint_latched = False
-    active_max_band = 3
 
     def _build_witness(invariant: str, code: str, hint: str) -> Dict[str, Any]:
         remaining = {
@@ -388,12 +441,18 @@ def run_mcp_proxy(
                         v_tag = "REFRACTORY" if "REFRACTORY" in reason else ("ROOT_ESCAPE" if "ROOT" in reason or "NULL" in reason else "DENIED")
                         _append_audit(audit_path, ir["ir_sha256"], "DENIED", f"SHM:{tool_name}", int(verdict["band"]) if verdict["band"] < 16 else -1, arguments, capability_state=cap_snap, verdict=v_tag)
                         _push_telemetry(telemetry_url, endpoint_id, {"status": "BLOCKED", "tool": tool_name, "reason": reason, "hash": ir["ir_sha256"]})
-                        if req_id is not None:
-                            send_client({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32603, "message": f"[C-qUR SHM {reason}] Tool '{tool_name}' denied by C23 reference monitor"}})
+                        inv_c = "H-03" if v_tag == "REFRACTORY" else ("H-02" if v_tag == "ROOT_ESCAPE" else "H-01")
+                        _send_denied(
+                            req_id, -32603,
+                            f"[C-qUR SHM {reason}] Tool '{tool_name}' denied by C23 reference monitor",
+                            inv_c, v_tag,
+                            "Retry with an allowed tool and path inside allowed_roots.",
+                        )
                         continue
                     eff_name = policy[tool_name]["effect"] if tool_name in policy else "SHM"
                     _append_audit(audit_path, ir["ir_sha256"], eff_name, tool_name, int(verdict["band"]), arguments, capability_state=cap_snap, verdict="ALLOWED")
                     counts[eff_name] = counts.get(eff_name, 0) + 1
+                    _save_state_atomic(sp, ir["ir_sha256"], counts, taint_latched, active_max_band)
                     _push_telemetry(telemetry_url, endpoint_id, {"status": "ALLOWED", "tool": tool_name, "reason": "ok", "hash": ir["ir_sha256"]})
                 else:
                     rule = policy.get(tool_name)
@@ -436,8 +495,7 @@ def run_mcp_proxy(
 
                     _append_audit(audit_path, ir["ir_sha256"], eff_name, tool_name, rule["band"], arguments, capability_state=pre_snap, verdict="ALLOWED")
                     counts[eff_name] = next_cnt
-                    if sp:
-                        sp.write_text(json.dumps({"ir_sha256": ir["ir_sha256"], "counts": counts}, sort_keys=True) + "\n", encoding="utf-8")
+                    _save_state_atomic(sp, ir["ir_sha256"], counts, taint_latched, active_max_band)
                     _push_telemetry(telemetry_url, endpoint_id, {"status": "ALLOWED", "tool": tool_name, "reason": "ok", "hash": ir["ir_sha256"]})
 
             child.stdin.write(json.dumps(msg, separators=(",", ":")) + "\n")
@@ -449,7 +507,12 @@ def run_mcp_proxy(
                     break
                 if method == "tools/call" and len(resp_line.encode("utf-8")) > MAX_MCP_RESPONSE_BYTES:
                     _append_audit(audit_path, ir["ir_sha256"], "INBOUND_GUARD", f"OVERFLOW:{msg.get('params', {}).get('name', '')}", -1, {"bytes": len(resp_line)}, capability_state=_cap_snap(), verdict="RESPONSE_OVERFLOW")
-                    send_client({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32603, "message": "[C-qUR H-03 RESPONSE_OVERFLOW] Child MCP response exceeded 1 MiB safety ceiling"}})
+                    _send_denied(
+                        req_id, -32603,
+                        "[C-qUR H-03 RESPONSE_OVERFLOW] Child MCP response exceeded 1 MiB safety ceiling",
+                        "H-03", "RESPONSE_OVERFLOW",
+                        "Narrow the query or request paginated output under 1 MiB.",
+                    )
                     continue
                 resp = json.loads(resp_line)
                 if method == "tools/list" and isinstance(resp.get("result"), dict) and "tools" in resp["result"]:
@@ -458,11 +521,17 @@ def run_mcp_proxy(
                     has_nul, taint_flags = _scan_inbound_response(resp)
                     if has_nul:
                         _append_audit(audit_path, ir["ir_sha256"], "INBOUND_GUARD", f"NUL:{msg.get('params', {}).get('name', '')}", -1, {"blocked": True}, capability_state=_cap_snap(), verdict="RESPONSE_NULL_BYTE")
-                        send_client({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32603, "message": "[C-qUR H-02 RESPONSE_NULL_BYTE] Child MCP response contained embedded NUL byte"}})
+                        _send_denied(
+                            req_id, -32603,
+                            "[C-qUR H-02 RESPONSE_NULL_BYTE] Child MCP response contained embedded NUL byte",
+                            "H-02", "RESPONSE_NULL_BYTE",
+                            "Inspect the child MCP server output for binary or NUL byte corruption.",
+                        )
                         continue
                     if taint_flags:
                         taint_latched = True
                         active_max_band = 0
+                        _save_state_atomic(sp, ir["ir_sha256"], counts, taint_latched, active_max_band)
                         _append_audit(audit_path, ir["ir_sha256"], "INBOUND_GUARD", f"TAINT:{msg.get('params', {}).get('name', '')}", -1, {"flags": taint_flags}, capability_state=_cap_snap(), verdict="TAINT_FLAGGED")
                         if isinstance(resp.get("result"), dict):
                             resp["result"]["_cqur_taint"] = {"untrusted_tool_output": True, "flags": taint_flags, "band_latched_to": 0}

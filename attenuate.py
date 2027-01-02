@@ -121,6 +121,8 @@ def attenuate_ir(
 ) -> Dict[str, Any]:
     """Derive a strictly attenuated child C-qUR-IR from parent_ir."""
     parent_sha = str(parent_ir["ir_sha256"])
+    if _compute_ir_sha256(parent_ir) != parent_sha:
+        raise AttenuationError("H-05", "ATTENUATION_PARENT_HASH_TAMPERED: parent ir_sha256 mismatch")
     parent_bands = _effective_band_set(parent_ir)
     parent_max_band = max(parent_bands) if parent_bands else -1
     parent_roots = _effective_roots(parent_ir)
@@ -145,16 +147,20 @@ def attenuate_ir(
                 f"ATTENUATION_BAND_WIDENING: requested max_band={max_band} exceeds parent max_band={parent_max_band}",
             )
         eff_max_band = max_band
+        child_bands = sorted(b for b in parent_bands if b <= eff_max_band)
+        denied_bands = sorted({0, 1, 2, 3} - set(child_bands))
         for m in child.get("membranes", []):
-            rules = [r for r in m.get("rules", []) if not (isinstance(r, dict) and r.get("action") in ("allow", "deny"))]
-            if eff_max_band >= 0:
-                rules.append({"action": "allow", "band_min": 0, "band_max": eff_max_band, "root_path": None, "span": {"line": 0, "col": 0}})
-            if eff_max_band < 3:
-                rules.append({"action": "deny", "band_min": eff_max_band + 1, "band_max": 3, "root_path": None, "span": {"line": 0, "col": 0}})
+            new_rules = [
+                {"action": "allow", "band_min": b, "band_max": b, "root_path": None, "span": {"line": 0, "col": 0}}
+                for b in child_bands
+            ] + [
+                {"action": "deny", "band_min": b, "band_max": b, "root_path": None, "span": {"line": 0, "col": 0}}
+                for b in denied_bands
+            ]
             non_band_rules = [r for r in m.get("rules", []) if isinstance(r, dict) and r.get("action") == "root"]
-            m["rules"] = rules + non_band_rules
-            m["allowed_bands"] = list(range(0, eff_max_band + 1))
-            m["denied_bands"] = list(range(eff_max_band + 1, 4))
+            m["rules"] = new_rules + non_band_rules
+            m["allowed_bands"] = list(child_bands)
+            m["denied_bands"] = list(denied_bands)
 
     resolved_sub_roots: Optional[List[str]] = None
     if sub_roots is not None:
@@ -168,6 +174,8 @@ def attenuate_ir(
                 )
             if real_sr not in resolved_sub_roots:
                 resolved_sub_roots.append(real_sr)
+        if not resolved_sub_roots:
+            raise AttenuationError("H-02", "ATTENUATION_EMPTY_ROOTS: sub_roots cannot be empty")
         for m in child.get("membranes", []):
             kept = [r for r in m.get("rules", []) if not (isinstance(r, dict) and r.get("action") == "root")]
             for rs in resolved_sub_roots:
@@ -213,6 +221,7 @@ def attenuate_ir(
     child["effects"] = new_effects
 
     child["parent_ir_sha256"] = parent_sha
+    child["lineage_chain"] = list(parent_ir.get("lineage_chain", [])) + [parent_sha]
     child["attenuation"] = {
         "allow_tools": sorted(allow_set) if allow_set is not None else None,
         "max_band": max_band,
@@ -227,6 +236,8 @@ def verify_attenuation_lineage(parent_ir: Dict[str, Any], child_ir: Dict[str, An
     """Verify that child_ir is a valid, strictly attenuated descendant of parent_ir."""
     if child_ir.get("parent_ir_sha256") != parent_ir.get("ir_sha256"):
         raise AttenuationError("H-02", "ATTENUATION_LINEAGE_MISMATCH: parent_ir_sha256 does not match parent")
+    if "lineage_chain" in child_ir and child_ir["lineage_chain"][-1:] != [parent_ir["ir_sha256"]]:
+        raise AttenuationError("H-02", "ATTENUATION_LINEAGE_MISMATCH: lineage_chain tail does not match parent")
     calc_sha = _compute_ir_sha256(child_ir)
     if child_ir.get("ir_sha256") != calc_sha:
         raise AttenuationError("H-05", "ATTENUATION_HASH_TAMPERED: child ir_sha256 mismatch")
