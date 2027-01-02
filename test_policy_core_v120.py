@@ -99,7 +99,8 @@ class TestPolicyCoreV120(unittest.TestCase):
             self.assertEqual(len(discs_after), 0)
 
     def test_05_d04_preflight_passes_on_live_repo_and_cli(self) -> None:
-        rep = evaluate_release_preflight(Path("."), "1.2.0")
+        import cqurc
+        rep = evaluate_release_preflight(Path("."), cqurc.VERSION)
         self.assertTrue(rep["sealed"], f"Preflight failed: {rep['disclosures']} / {rep['sterilize']['violations']}")
         r = subprocess.run([sys.executable, "cqurc.py", "--preflight"], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)

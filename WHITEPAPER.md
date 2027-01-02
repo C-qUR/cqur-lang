@@ -43,6 +43,11 @@ C-qUR applies the classical Saltzer-Schroeder reference monitor concept (complet
 2. **Trusted Computing Base (Inside TCB):**
    The `cqurc` static compiler (`lexer.py`, `parser.py`, `bandpass_checker.py`, `seal_compiler.py`), the canonical intermediate representation (`C-qUR-IR` bound by `IR-SHA256`), the boundary reference monitor (`mcp_proxy.py`, `cqur_runner.py`, C23 runtime `c23_runtime.py`, and compiled C23 SHM monitor `shm_ipc.py`), the host OS kernel/memory-mapping primitives, and the cryptographic `SHA-256` Merkle ledger (`merkle_ledger.py`).
 
+| Adversary Scope | Explicitly Covered / Excluded Vectors |
+| :--- | :--- |
+| **In-Scope** | Prompt-injected or hallucinated tool calls; malformed, duplicate-key, or batched MCP stdio JSON-RPC payloads; Unicode homoglyph/ZWSP/NUL smuggling; path traversal, NTFS junction, and POSIX symlink escapes; hostile SHM ring-buffer header/index/TOCTOU corruption (`req_head`/`resp_tail`/`ir_sha256`/unterminated buffers); audit ledger mutation, deletion, reordering, and forged `capability_state` replay; child policy attenuation widening. |
+| **Out-of-Scope** | Host OS kernel (Ring 0) compromise; physical or microarchitectural side channels (e.g., cache timing, Spectre); compromised Python interpreter or C23 compiler toolchain; direct out-of-band OS syscalls made by an un-sandboxed downstream MCP server after an `ALLOWED` verdict. |
+
 A non-bypassable deterministic decision function `G_P: A x S -> {0, 1} x S'` evaluates every proposed action `a_cand` against compiled policy `P` and current capability state `S` prior to external dispatch. Every committed action `a_exec` passes `G_P(a_cand, S) = 1`, establishing:
 
 ```text
@@ -83,14 +88,14 @@ Canonical IR serialization (`json.dumps(ir_body, sort_keys=True, separators=(","
 
 Table 1 enumerates the exact rule-by-rule definitions extracted from the `cqur-lang` codebase.
 
-| ID | Invariant Name | Formal Rule & Enforcement Semantics | Enforcing Modules | Failure Codes |
+| ID | Invariant Name | Formal Rule & Enforcement Semantics | Enforcing Modules & Functions | Failure Codes |
 | :--- | :--- | :--- | :--- | :--- |
-| **H-00** | Lexical & Syntactic Boundary | Source must consist strictly of 7-bit ASCII (`ord(ch) <= 127`); every file must open with `spec "..."` and conform to deterministic LL(1) grammar. | `lexer.py`, `parser.py` | `LEX_ERROR`, `PARSE_ERROR` |
-| **H-01** | Bandpass Monotonicity & Canonical Tool Identity | For every verb `v` at `@band(B_v)`: (a) sub-verb `transform` call to `callee` requires `callee.band <= B_v`; (b) `perform E.op(...)` requires `E.band <= B_v`. At runtime, tool names must be non-NUL strings invariant under `NFKC` Unicode normalization (and printable 7-bit ASCII in C23 SHM); unlisted tools are denied. | `bandpass_checker.py`, `mcp_proxy.py`, `shm_ipc.py` | `VERB_BAND_ESCALATION`, `BAND_ESCALATION`, `CANONICAL_DENY`, `H-01/H-02 DENIED`, `H-01_CANONICAL_DENY` |
-| **H-02** | Default-Deny Capability Scoping & Root Containment | `_membrane_permits(M, b)` starts `allowed = False`; matching `allow band lo..hi` sets `True`; any matching `deny band lo..hi` immediately returns `False` (deny-overrides-allow). Statically verifies intake atoms, numeric `Slice`/`Band` bounds, `@uses(...)` declarations, effect/op resolution, exact arity, bound args, and membrane band permission. At runtime/C23, all candidate paths (recursive dict/list walk, `file://` URI unquote) are canonicalized via `realpath`/`_fullpath` + `commonpath` with strict directory-boundary check, blocking NUL bytes and sibling-prefix escapes (e.g. `assets-evil/`). | `bandpass_checker.py`, `cqur_runner.py`, `mcp_proxy.py`, `c23_runtime.py`, `shm_ipc.py` | `UNKNOWN_ATOM`, `INVALID_TYPE_BOUNDS`, `INTAKE_MEMBRANE_DENIED`, `UNDECLARED_CAPABILITY`, `UNKNOWN_EFFECT`, `MISSING_USES_EFFECT`, `UNKNOWN_EFFECT_OP`, `EFFECT_ARITY_MISMATCH`, `UNBOUND_EFFECT_ARG`, `MEMBRANE_DENIED`, `NULL_BYTE_INJECTION`, `MALFORMED_PATH`, `ROOT_ESCAPE`, `INTAKE_SIZE`, `H-02_NULL_BYTE`, `H-02_ROOT_ESCAPE` |
-| **H-03** | Refractory Rate Ceilings | Static count of `perform E.*` invocations per verb and cumulative cross-call session count (JSON state file or C23 SHM `effect_counts[]`) must satisfy `count(E) <= E.@refractory(N)`. Multi-path checks use `FLAG_PATH_CHECK_ONLY` so extra path arguments do not double-increment counts. | `bandpass_checker.py`, `cqur_runner.py`, `mcp_proxy.py`, `shm_ipc.py` | `REFRACTORY_EXCEEDED`, `REFRACTORY_RUNTIME`, `H-03 REFRACTORY`, `H-03_REFRACTORY`, `MCP_TRANSPORT` |
-| **H-04** | Seal Boundary Crossing | Any verb declaring a `linear` parameter or invoking `perform` must execute a `seal(...)` stage. `seal_compiler.py` restricts clauses to `{heat, bytes, band}` compared with `{<=, >=, ==, !=, <, >}` against unsigned integer literals under `&&` / `||`. Runtime evaluation must yield True prior to returning a sealed receipt. | `bandpass_checker.py`, `seal_compiler.py`, `cqur_runner.py`, `c23_emitter.py` | `UNSEALED_BOUNDARY`, `INVALID_SEAL_PREDICATE`, `SEAL_REJECTED` |
-| **H-05** | Linear Resource Consumption | A verb may declare at most one `linear` parameter, which must enter as pipeline stage 0 (`source`) and terminate on a consuming stage (`seal` or `transform`), eliminating dangling borrows and double-spend replay. | `bandpass_checker.py` | `LINEAR_MULTI_PARAM`, `LINEAR_UNCONSUMED`, `LINEAR_DANGLING_BORROW` |
+| **H-00** | Lexical & Syntactic Boundary | Source must consist strictly of 7-bit ASCII (`ord(ch) <= 127`); every file must open with `spec "..."` and conform to deterministic LL(1) grammar. | `lexer.py:tokenize` (`LexerError`), `parser.py:Parser.parse_program` (`ParseError`), `shm_ipc.py:cqur_header_abi_valid` / `cqur_emit_fault` (`DECISION_DENY_RING_FAULT = 6`, `ring_fault = 1`) | `LEX_ERROR`, `PARSE_ERROR`, `H-00_RING_CORRUPT`, `H-00_IR_MISMATCH` |
+| **H-01** | Bandpass Monotonicity & Canonical Tool Identity | For every verb `v` at `@band(B_v)`: (a) sub-verb `transform` call to `callee` requires `callee.band <= B_v`; (b) `perform E.op(...)` requires `E.band <= B_v`. At runtime, tool names must be non-NUL strings invariant under `NFKC` Unicode normalization (and printable 7-bit ASCII in C23 SHM); unlisted tools are denied. | `bandpass_checker.py:verify_and_lower` (`InvariantError`), `mcp_proxy.py:run_mcp_proxy` (`CANONICAL_DENY`, `METHOD_DENIED`, `TAINT_LATCHED`), `shm_ipc.py:cqur_is_canonical_ascii` (`DECISION_DENY_CANONICAL = 4`) | `VERB_BAND_ESCALATION`, `BAND_ESCALATION`, `CANONICAL_DENY`, `H-01/H-02 DENIED`, `H-01_CANONICAL_DENY` |
+| **H-02** | Default-Deny Capability Scoping & Root Containment | `_membrane_permits(M, b)` starts `allowed = False`; matching `allow band lo..hi` sets `True`; any matching `deny band lo..hi` immediately returns `False` (deny-overrides-allow). Statically verifies intake atoms, numeric `Slice`/`Band` bounds, `@uses(...)` declarations, effect/op resolution, exact arity, bound args, and membrane band permission. At runtime/C23, all candidate paths (recursive dict/list walk, `file://` URI unquote) are canonicalized via `realpath`/`_fullpath` + `commonpath` with strict directory-boundary check, blocking NUL bytes and sibling-prefix escapes (e.g. `assets-evil/`). | `bandpass_checker.py:_membrane_permits`, `verify_and_lower` (`InvariantError`), `mcp_proxy.py:_check_path_args`, `policy_core.py:is_path_within_roots`, `c23_runtime.py:cqur_within_root` / `cqur_open_confined` (returns `false`/`NULL`, exit `2`) | `UNKNOWN_ATOM`, `INVALID_TYPE_BOUNDS`, `INTAKE_MEMBRANE_DENIED`, `UNDECLARED_CAPABILITY`, `UNKNOWN_EFFECT`, `MISSING_USES_EFFECT`, `UNKNOWN_EFFECT_OP`, `EFFECT_ARITY_MISMATCH`, `UNBOUND_EFFECT_ARG`, `MEMBRANE_DENIED`, `NULL_BYTE_INJECTION`, `MALFORMED_PATH`, `ROOT_ESCAPE`, `INTAKE_SIZE`, `H-02_NULL_BYTE`, `H-02_ROOT_ESCAPE` |
+| **H-03** | Refractory Rate Ceilings | Static count of `perform E.*` invocations per verb and cumulative cross-call session count (JSON state file or C23 SHM `effect_counts[]`) must satisfy `count(E) <= E.@refractory(N)`. Multi-path checks use `FLAG_PATH_CHECK_ONLY` so extra path arguments do not double-increment counts. | `bandpass_checker.py:_check_cycle`, `verify_and_lower` (`RECURSIVE_VERB`, `REFRACTORY_EXCEEDED`), `mcp_proxy.py:_check_secret_exfil` / `run_mcp_proxy` (`SECRET_EXFIL_DENY`, `RESPONSE_OVERFLOW`, `REFRACTORY`), `shm_ipc.py` (`DECISION_DENY_REFRACTORY = 3`) | `RECURSIVE_VERB`, `REFRACTORY_EXCEEDED`, `REFRACTORY_RUNTIME`, `H-03 REFRACTORY`, `H-03_REFRACTORY`, `MCP_TRANSPORT` |
+| **H-04** | Seal Boundary Crossing | Any verb declaring a `linear` parameter or invoking `perform` must execute a `seal(...)` stage. `seal_compiler.py` restricts clauses to `{heat, bytes, band}` compared with `{<=, >=, ==, !=, <, >}` against unsigned integer literals under `&&` / `||`. Runtime evaluation must yield True prior to returning a sealed receipt. | `bandpass_checker.py:verify_and_lower`, `seal_compiler.py:compile_seal_predicate` (`InvariantError`), `cqur_runner.py:_eval_seal` (`CqurRuntimeError`), `c23_emitter.py:emit_c23` (`out.sealed ? 0 : 1`) | `UNSEALED_BOUNDARY`, `INVALID_SEAL_PREDICATE`, `SEAL_REJECTED` |
+| **H-05** | Linear Resource Consumption | A verb may declare at most one `linear` parameter, which must enter as pipeline stage 0 (`source`) and terminate on a consuming stage (`seal` or `transform`), eliminating dangling borrows and double-spend replay. | `bandpass_checker.py:verify_and_lower` (`LINEAR_MULTI_PARAM`, `LINEAR_UNCONSUMED`, `LINEAR_DANGLING_BORROW`), `multilane_shm.py:CqurGateFulcrum.transfer` (`H-05_DOUBLE_SPEND_DENY`) | `LINEAR_MULTI_PARAM`, `LINEAR_UNCONSUMED`, `LINEAR_DANGLING_BORROW`, `H-05_DOUBLE_SPEND_DENY` |
 
 Additionally, `mcp_proxy.py` enforces transport-layer hardening at ingress: strict duplicate-JSON-key rejection (`_strict_json_loads`, `PARSE_DENY`) and JSON-RPC batch array rejection (`BATCH_DENY`), defeating JSON parser differential smuggling before policy evaluation.
 
@@ -138,6 +143,12 @@ Total size = 384 + 24,576 + 8,192 = 33,152 bytes
 
 Separating `req_head`, `req_tail`, `resp_head`, and `resp_tail` onto dedicated 64-byte cache lines eliminates false sharing across cores. Power-of-two ring capacity (`64` slots, mask `0x3F`) replaces modulo division with single-cycle bitmasking. At startup, the compiled C23 monitor pre-canonicalizes all declared membrane roots once (`canon_roots[]`), embeds the static default-deny `CQUR_POLICY_TABLE[]`, publishes its `CQUR_IR_SHA256`, sets `monitor_ready = 1` with release semantics, and enters a zero-allocation mediation loop. `run_mcp_proxy(..., shm_bridge=bridge)` delegates `tools/call` decisions directly to this monitor.
 
+### 4.4 IPC Memory Safety, ABA Prevention & Fuzzing/Sanitizer Evidence
+
+- **Monotonic `seq_id` & ABA Prevention:** `shm_ipc.py` uses fixed-size static ring arrays (no heap-allocated generational pointers) combined with a 64-bit monotonic `seq_id` (`uint64_t`) and 32-bit wrapping SPSC indices (`req_head`, `req_tail`, `resp_head`, `resp_tail`) synchronized via acquire/release atomics (`ReadAcquire`/`WriteRelease` on Win32; `memory_order_acquire`/`memory_order_release` on POSIX). `ShmRingBridge.submit_and_wait` verifies `out["seq_id"] == seq` (raising `ShmIpcError("SHM_SEQ_MISMATCH")` on stale or ABA-replayed response slots).
+- **Constant-Time `O(1)` Header Validation:** `cqur_header_abi_valid` (`shm_ipc.py`) checks `magic`, `version`, `ring_slots`, `req_slot_size`, and `resp_slot_size` in 5 integer comparisons (`O(1)`) on every loop iteration, plus `(uint32_t)(req_head - req_tail) <= CQUR_RING_SLOTS` and `ir_sha256` handshake checks; any fault invokes `cqur_emit_fault` (`DECISION_DENY_RING_FAULT = 6`, `ring_fault = 1`, `shutdown_flag = 1`) and halts fail-closed.
+- **Empirical Fuzzing & Sanitizer Status:** `test_shm_ipc.py` runs `8/8` passing tests (`66` assertions, `exit=0`), including `6` deterministic hostile SHM producer vectors (unterminated `tool_name[64]`/`path_arg[256]`, out-of-bounds `req_head`/`resp_tail`, startup and mid-session `ir_sha256` tampering); the full repository suite runs `113/113` passing tests (`-W error::ResourceWarning`). Continuous coverage-guided fuzzing (`Hypothesis`/`libFuzzer`) and CI `ASan`/`UBSan` (`-fsanitize=address,undefined` / `/fsanitize=address`) jobs are not yet enabled in `.github/workflows/verify.yml` (C23 compiles use `/std:clatest /O2` on MSVC and `-std=c23 -O2` on Clang/GCC).
+
 ---
 
 ## 5. Incremental Merkle Execution Ledger (`C-qUR-Merkle.v1`) & Offline Replay
@@ -176,7 +187,7 @@ receipt_hash_k = SHA-256(
 merkle_root_k  = E_up_binary_merkle([receipt_hash_1, ..., receipt_hash_k])
 ```
 
-Domain-separated Merkle nodes (`leaf:<receipt_hash>` and `node:<left>:<right>`, duplicating the trailing odd node at each level) prevent second-preimage ambiguity between leaves and internal nodes. Each JSONL record also preserves `prev_sha256` and `entry_sha256` for 100% backward compatibility with legacy v0 logs.
+Domain-separated Merkle nodes (`leaf:<receipt_hash>` and `node:<left>:<right>`, duplicating the trailing odd node at each level) prevent second-preimage ambiguity between leaves and internal nodes. Each JSONL record emitted by `merkle_ledger.py:append_merkle_receipt` contains 16 canonical fields (`ledger_version`, `seq`, `timestamp`, `ir_sha256`, `effect`, `tool`, `band`, `verdict`, `arguments`, `capability_state`, `action_hash`, `prev_root`, `receipt_hash`, `merkle_root`, `prev_sha256`, `entry_sha256`), preserving `prev_sha256` and `entry_sha256` for 100% backward compatibility with legacy v0 logs.
 
 ### 5.2 `O(log N)` Incremental Frontier Accumulator
 
@@ -184,7 +195,7 @@ Naive recomputation of a full binary Merkle tree on every append scales as `O(N^
 
 ### 5.3 Deterministic Offline Replay (`cqur-replay` & `cqurc --replay`)
 
-The offline verifier (`cqur-replay` console script, `cqur-replay.cmd`, and `cqurc --replay <log-or-hash>`) requires zero network access and zero live MCP servers. Given a ledger file path or a bare `<receipt-hash>` prefix (auto-discovered dynamically across `cwd` and `~/.cqur`), it:
+The offline verifier (`cqur-replay` console script, `cqur-replay.cmd`, and `cqurc --replay <log-or-hash>`) requires zero network access and zero live MCP servers. Implemented across `verify_merkle_ledger`, `replay_receipt`, `_advance_capability_state`, `compute_action_hash`, `compute_receipt_hash`, `build_merkle_proof`, and `verify_merkle_proof` in `merkle_ledger.py`, it accepts a ledger file path or a bare `<receipt-hash>` prefix (auto-discovered dynamically across `cwd` and `~/.cqur`) and:
 
 1. Verifies strict sequence continuity (`seq == 1..N`), `prev_sha256`, `entry_sha256`, `action_hash`, `prev_root`, `receipt_hash`, and rolling `merkle_root` across the entire ledger.
 2. Deterministically replays capability state transitions (`pre_capability_state -> post_capability_state`): every `ALLOWED` effect increments `counts[effect]` by 1, whereas `DENIED`, `ROOT_ESCAPE`, `REFRACTORY`, and `SEALED` entries leave allowed counts unchanged. Even if an attacker recomputes every hash in a forged ledger to conceal an H-03 refractory reset, replay fails closed with `Capability state drift`.
@@ -236,7 +247,19 @@ The offline verifier (`cqur-replay` console script, `cqur-replay.cmd`, and `cqur
 | **Track B: C23 <-> C23 SHM IPC** | 100,000 calls | **`142.95 ns`** | `100 ns` | `200 ns` | **`200 ns`** | **`6,995,502` /s** | **`431.2x`** |
 | **Track B: C23 <-> C23 SHM + Path** | 100,000 calls | **`284.26 ns`** | `200 ns` | `300 ns` | **`300 ns`** | **`3,517,919` /s** | **`216.8x`** |
 
-Native C23 cross-process mediation (`142.95`--`155.54 ns` capability/refractory; `284.26`--`290.92 ns` with lexical root check) matches or sits within `~60 ns` of the `232.58 ns` lexical C23 floor while preserving OS-level process isolation between host and monitor. Starting in `v1.0.2`/`v1.0.3`, standalone C23 file intake (`cqur_open_confined`) and `cqur_within_root` perform real OS-kernel symlink/junction resolution (`CreateFileA` + `GetFinalPathNameByHandleA` on Windows NTFS; `open(O_NOFOLLOW)` + `realpath` + `dev/ino` verification on POSIX), intentionally incurring OS handle overhead (`~55 us` on NTFS) to eliminate symlink escapes and check-then-use TOCTOU races.
+**`v1.2.1` Verified Tail-Latency Distribution (`AMD Ryzen 7 9850X3D`, `Windows-11-10.0.26300-SP0`, `Python 3.12.10`, MSVC `19.44.35230` `/std:clatest /O2`)**
+
+| Workload | Harness / Command | Mean | `p50` | `p95` | `p99` | `p99.9` |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Policy Compiler (`N=1,000`, 50 warmups) | `verify_and_lower(Parser(tokenize(src)).parse_program())` | `256.95 us` | `252.00 us` | `280.40 us` | `289.00 us` | `1,612.60 us` |
+| Python <-> C23 SHM IPC (`N=10,000`) | `cqurc --preset blender --bench-shm` (`a5f1640`) | `740.7 ns` | `700 ns` | `700 ns` | `800 ns` | -- |
+| Python <-> C23 SHM IPC (per-call instrumented, `N=10,000`, 500 warmups) | `time.perf_counter_ns` around `submit_and_wait` | `3,866.2 ns` | `4,300 ns` | `4,400 ns` | `8,000 ns` | `57,300 ns` |
+| C23 <-> C23 SHM IPC (`N=100,000`) | `cqurc --preset blender --bench-shm` (`a5f1640`) | `141.83 ns` | `100 ns` | `200 ns` | `200 ns` | -- |
+| Offline Merkle Replay (`N=1,000` x 20 trials) | `merkle_ledger.replay_receipt` (per receipt) | `19.31 us` | `18.93 us` | `23.94 us` | `23.94 us` | `23.94 us` |
+
+Note: `cqurc --bench` (`bench_runner.py`) reports aggregate means only (`254.24 us` compiler, `60.45-64.60 us` stdio proxy, `225.26 ns` lexical / `~55 us` NTFS C23) without per-call `p95`/`p99`/`p99.9` histograms.
+
+Native C23 cross-process mediation (`141.83`--`155.54 ns` capability/refractory; `284.26`--`290.92 ns` with lexical root check) matches or sits within `~60 ns` of the `232.58 ns` lexical C23 floor while preserving OS-level process isolation between host and monitor. Starting in `v1.0.2`/`v1.0.3`, standalone C23 file intake (`cqur_open_confined`) and `cqur_within_root` perform real OS-kernel symlink/junction resolution (`CreateFileA` + `GetFinalPathNameByHandleA` on Windows NTFS; `open(O_NOFOLLOW)` + `realpath` + `dev/ino` verification on POSIX), intentionally incurring OS handle overhead (`~55 us` on NTFS) to eliminate symlink escapes and check-then-use TOCTOU races.
 
 ### 6.3 Track C Merkle Ledger & Offline Replay Performance (`N = 1,000`)
 
@@ -269,7 +292,7 @@ Deterministic boundary gates caught real defects immediately rather than allowin
 
 ## 7. Ring 3 Security Boundaries, Limitations & Non-Goals
 
-Explicitly stating what C-qUR (`02715b3`) does **not** guarantee is essential for sound threat modeling:
+Explicitly stating what C-qUR (`v1.2.1` / `6ed176c`) does **not** guarantee is essential for sound threat modeling:
 
 1. **Ring 3 Stdio Mediation vs. Ring 0 Kernel Interception:**
    `mcp_proxy.py` mediates JSON-RPC 2.0 `stdio` frames in user space (`Ring 3`) and binds child processes to Win32 Job Objects (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) / POSIX process groups (`start_new_session=True`). It does **not** perform Ring 0 syscall interception. A compromised downstream MCP server invoked after an `ALLOWED` verdict runs with ambient user OS privileges unless externally sandboxed (containers, AppArmor/seccomp, Windows AppContainer).
@@ -282,11 +305,18 @@ Explicitly stating what C-qUR (`02715b3`) does **not** guarantee is essential fo
 5. **Non-Bypassability Assumption:**
    `Pr(a_exec in P) = 1` holds strictly when the AI host routes all tool calls through `cqurc --guard-mcp` and the target MCP server accepts calls only from the monitor/proxy.
 
+### 7.1 Limitations & Operational Trade-offs
+
+1. **Payload Serialization & OS Handle Overhead:** Stdio JSON-RPC framing incurs `~60-65 us/call`, and NTFS kernel handle path resolution incurs `~33-35 us/op` (`SHM+Path`) compared to `141.83 ns` for pure SHM capability/refractory verdicts.
+2. **Static Policy Authoring Boundaries:** Policies must be declared upfront in `.cqur`; the compiler does not synthesize dynamic data-dependent policies or infer semantic intent beyond declared bands, roots, refractory caps, and seal predicates.
+3. **Busy-Polling CPU Trade-Off:** Sub-microsecond C23 SHM latencies require dedicated spin-wait polling (`YieldProcessor` / `pause`), pinning one logical core per active monitor.
+4. **Absent CI Sanitizers & Coverage-Guided Fuzzing:** Continuous `ASan`/`UBSan` jobs and `Hypothesis`/`libFuzzer` harnesses are not yet wired into `.github/workflows/verify.yml`.
+
 ---
 
 ## 8. Future Work (Unimplemented Roadmap, <= 10%)
 
-The following items are **not** implemented at commit `02715b3`:
+The following items are **not** implemented at `v1.2.1` (`6ed176c`):
 - **Translation Validation:** Machine-checked equivalence proofs between `.cqur` AST semantics and emitted C23 code (SMT-LIB2 / CBMC).
 - **Hybrid SHM Waiting:** `WaitOnAddress` (Windows) / `futex` (Linux) sleep-spin backoff for high-density multi-tenant hosts.
 - **Multi-Lane `K=4` SHM Matrix:** Scaffold implemented in `v1.2.1` (`multilane_shm.py` / `cqur_multilane_shm.h`); Chandy-Lamport cross-lane global snapshots remain future work.
@@ -300,6 +330,17 @@ The following items are **not** implemented at commit `02715b3`:
 - **Software Fault Isolation & Lock-Free IPC:** High-frequency systems (LMAX Disruptor, DPDK rings, io_uring) demonstrate that cache-line-isolated SPSC ring buffers eliminate kernel syscalls and lock contention on the hot path. C-qUR adapts this pattern specifically for cross-process AI boundary mediation.
 - **Certificate Transparency & Verifiable Logs:** Merkle-tree audit logs (RFC 6962, Trillian) provide tamper-evident append-only histories with `O(log N)` inclusion proofs. C-qUR extends this model by coupling each leaf to both the policy `IR-SHA256` and the pre-execution `capability_state`, enabling offline deterministic state-transition replay (`cqur-replay`) that catches state-forgery attacks even when log hashes are recomputed.
 - **Probabilistic LLM Safety Frameworks:** Guardrail models (Llama Guard, NeMo Guardrails) provide useful semantic filtering over natural language, complementing -- but not replacing -- C-qUR's decidable, fail-closed execution boundary.
+
+### Comparative Architecture Matrix
+
+| Dimension | C-qUR (C23 AST/MCP Boundary Monitor) | LLM-as-a-Judge Guardrails | OS `seccomp` / `Landlock` Sandboxes | Wasm Capability Runtimes |
+| :--- | :--- | :--- | :--- | :--- |
+| **Determinism** | Deterministic, fail-closed (`H-00`..`H-05`) | Probabilistic (`Pr(err) > 0`) | Deterministic kernel enforcement | Deterministic VM/import enforcement |
+| **Tool / Arg Schema Awareness** | Native JSON-RPC, NFKC, band, refractory | Semantic / natural language | Syscall / path only (no JSON-RPC schema) | Host-import capability interface |
+| **OS Syscall Isolation** | Ring 3 only (Job Objects / process groups) | None | Ring 0 kernel syscall confinement | Guest sandboxed from host OS |
+| **Hot-Path Latency** | `141.83 ns` SHM / `~60-65 us` stdio | `100-2,000 ms` inference | Sub-microsecond kernel check | Low-microsecond host-call boundary |
+| **Cryptographic Audit / Replay** | Built-in `E_up` Merkle ledger + `cqur-replay` | External logging only | External auditd / eBPF required | External logging required |
+| **TCB Footprint** | Small policy DSL + zero-dep Python/C23 monitor | Large neural model weights + runtime | Linux kernel subsystem | Wasm runtime/JIT engine |
 
 ---
 
