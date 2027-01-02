@@ -52,9 +52,14 @@ _COMMERCIAL_MARKERS: Tuple[str, ...] = (
     "cqur_" + "telemetry.db",
 )
 
+_GENERIC_SYSTEM_USERS = frozenset({
+    "runner", "root", "admin", "administrator", "user",
+    "ubuntu", "debian", "vscode", "codespace", "default",
+})
+
 _LOCAL_PATH_RE = re.compile(
-    r"(?i)(?:[a-z]:[\\/]+u" + "sers[\\/]+[^\\/\s\"'`]+"
-    + r"|/(?:U" + "sers|ho" + "me)/[A-Za-z0-9._-]+)"
+    r"(?i)(?:[a-z]:[\\/]+u" + r"sers[\\/]+[^\\/\s\"'`]+"
+    + r"|/(?:U" + r"sers|ho" + r"me)/[A-Za-z0-9._-]+)"
 )
 
 _SECRET_RE = re.compile(
@@ -103,7 +108,11 @@ def scan_artifact_bytes(
 
     text = raw.decode("utf-8", "replace")
     user_low = active_user.strip().lower()
-    user_re = re.compile(r"(?<![a-z0-9_])" + re.escape(user_low) + r"(?![a-z0-9_])") if len(user_low) >= 4 else None
+    user_re = (
+        re.compile(r"(?<![a-z0-9_-])" + re.escape(user_low) + r"(?![a-z0-9_-])")
+        if (len(user_low) >= 4 and user_low not in _GENERIC_SYSTEM_USERS)
+        else None
+    )
 
     for line_no, line in enumerate(text.splitlines(), 1):
         low = line.lower()
