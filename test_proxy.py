@@ -116,5 +116,34 @@ class TestMcpProxy(unittest.TestCase):
             self.assertEqual(rc, 0)
             self.assertIsNone(m_proxy.call_args.kwargs["shm_bridge"])
 
+    def test_04_concurrent_save_state_atomic_no_race(self):
+        import threading
+        from mcp_proxy import _load_state, _save_state_atomic
+
+        ir_sha = "a" * 64
+        errors = []
+        with tempfile.TemporaryDirectory(dir=".") as td:
+            sp = Path(td) / "state.json"
+
+            def writer(tid):
+                for k in range(25):
+                    try:
+                        _save_state_atomic(sp, ir_sha, {"Eff": tid * 100 + k}, False, 3)
+                        _load_state(sp, ir_sha)
+                    except Exception as exc:
+                        errors.append(exc)
+
+            threads = [threading.Thread(target=writer, args=(t,)) for t in range(8)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+
+            self.assertEqual(errors, [])
+            data = json.loads(sp.read_text(encoding="utf-8"))
+            self.assertIsInstance(data, dict)
+            self.assertEqual(data.get("ir_sha256"), ir_sha)
+            self.assertIsInstance(data.get("counts"), dict)
+
 if __name__ == "__main__":
     unittest.main()

@@ -278,6 +278,25 @@ def _load_state(sp: Optional[Path], ir_sha256: str) -> tuple[Dict[str, int], boo
     except Exception:
         return {}, True, 0
 
+_STATE_LOCKS_GUARD = _threading.Lock()
+_STATE_LOCKS: Dict[str, _threading.Lock] = {}
+_STATE_TMP_SEQ = 0
+
+def _get_state_lock(sp: Path) -> _threading.Lock:
+    key = os.path.normcase(os.path.abspath(str(sp)))
+    with _STATE_LOCKS_GUARD:
+        lk = _STATE_LOCKS.get(key)
+        if lk is None:
+            lk = _threading.Lock()
+            _STATE_LOCKS[key] = lk
+        return lk
+
+def _next_state_tmp_seq() -> int:
+    global _STATE_TMP_SEQ
+    with _STATE_LOCKS_GUARD:
+        _STATE_TMP_SEQ += 1
+        return _STATE_TMP_SEQ
+
 def _save_state_atomic(
     sp: Optional[Path],
     ir_sha256: str,
@@ -287,33 +306,56 @@ def _save_state_atomic(
 ) -> None:
     if not sp:
         return
-    sp.parent.mkdir(parents=True, exist_ok=True)
-    lock_path = sp.with_suffix(sp.suffix + ".lock")
-    lock_fd: Optional[int] = None
-    for _ in range(50):
-        try:
-            lock_fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            break
-        except FileExistsError:
+    with _get_state_lock(sp):
+        sp.parent.mkdir(parents=True, exist_ok=True)
+        lock_path = sp.with_suffix(sp.suffix + ".lock")
+        lock_fd: Optional[int] = None
+        for _ in range(100):
             try:
-                if _tm.time() - lock_path.stat().st_mtime > 10.0:
-                    lock_path.unlink(missing_ok=True)
-                    continue
-            except OSError:
-                pass
-            _tm.sleep(0.01)
-    try:
-        payload = json.dumps({
-            "ir_sha256": ir_sha256,
-            "counts": counts,
-            "taint_latched": taint_latched,
-            "active_max_band": active_max_band,
-        }, sort_keys=True) + "\n"
-        tmp_path = sp.with_suffix(sp.suffix + f".tmp.{os.getpid()}")
-        tmp_path.write_text(payload, encoding="utf-8")
-        os.replace(tmp_path, sp)
-    finally:
-        if lock_fd is not None:
+                lock_fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                break
+            except FileExistsError:
+                try:
+                    if _tm.time() - lock_path.stat().st_mtime > 10.0:
+                        lock_path.unlink(missing_ok=True)
+                        continue
+                except OSError:
+                    pass
+                _tm.sleep(0.01)
+        if lock_fd is None:
+            raise RuntimeError(f"STATE_LOCK_TIMEOUT: failed to acquire lock for {sp}")
+        tmp_path: Optional[Path] = None
+        try:
+            payload = json.dumps({
+                "ir_sha256": ir_sha256,
+                "counts": counts,
+                "taint_latched": taint_latched,
+                "active_max_band": active_max_band,
+            }, sort_keys=True) + "\n"
+            seq = _next_state_tmp_seq()
+            tid = _threading.get_ident()
+            tmp_path = sp.with_name(f"{sp.name}.tmp.{os.getpid()}.{tid}.{seq}")
+            tmp_path.write_text(payload, encoding="utf-8")
+            last_err: Optional[Exception] = None
+            for attempt in range(10):
+                try:
+                    os.replace(tmp_path, sp)
+                    last_err = None
+                    break
+                except PermissionError as exc:
+                    last_err = exc
+                    backoff = min(0.010, 0.001 * (attempt + 1) + ((tid + seq + attempt) % 5) * 0.0002)
+                    _tm.sleep(backoff)
+            if last_err is not None:
+                raise last_err
+        except Exception:
+            if tmp_path is not None:
+                try:
+                    tmp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            raise
+        finally:
             os.close(lock_fd)
             try:
                 lock_path.unlink(missing_ok=True)
