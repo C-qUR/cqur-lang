@@ -1,8 +1,8 @@
 [![PyPI](https://shields.io)](https://pypi.org) [![Verify](https://github.com)](https://github.com)
 
-# C-qUR Language (`cqur-lang` v0.9.3)
+# C-qUR Language (`cqur-lang` v0.9.7)
 
-**Deterministic, capability-bounded governance compiler and sub-50-microsecond MCP proxy firewall for AI agents.**
+**Deterministic, capability-bounded governance compiler, sub-microsecond lock-free SHM IPC monitor, and offline Merkle-replay MCP proxy firewall for AI agents.**
 
 `cqurc` compiles declarative `.cqur` security policies into a verified intermediate representation (`C-qUR-IR`), enforcing static safety invariants (`H-01`-`H-05`) before an AI agent ever sees or invokes a tool--and logs tamper-evident `SHA-256` cryptographic receipts for every decision.
 
@@ -28,15 +28,18 @@ cqurc --restore-mcp   # Instant one-command rollback to original configs
 
 ---
 
-## Verified 3-Tier Performance (`AMD Ryzen 7 9850X3D`)
+## Verified Performance (`AMD Ryzen 7 9850X3D`, Windows 11, MSVC `/std:clatest /O2`)
 
-Run `cqurc --bench` on any machine to reproduce all three execution tiers:
+Run `cqurc --bench` or `cqurc --bench-shm` on any machine to reproduce these tiers (full multi-preset `p50`/`p95`/`p99` tables in [BENCHMARKS.md](BENCHMARKS.md)):
 
 | Tier | Workload | Latency | Throughput |
 | :--- | :--- | :--- | :--- |
-| **1. Policy Compiler & Verifier** | Full `.cqur` lex, parse, & `H-01`-`H-05` lowering | **265.39 us** / compile | **3,768 compiles/sec** |
-| **2. Live MCP Proxy Firewall** | Live JSON-RPC `tools/call` interception (`--guard-mcp`) | **47.15 us** / call | **21,210 calls/sec** |
-| **3. Native C23 Binary (`/O2`)** | Compiled C23 filesystem membrane check (`--emit-c`) | **232.58 ns** / op | **4,300,000 ops/sec** |
+| **1. Policy Compiler & Verifier** | Full `.cqur` lex, parse, & `H-01`-`H-05` lowering | **254.24 us** / compile | **3,933 compiles/sec** |
+| **2. Live MCP Proxy Firewall** | Live JSON-RPC `tools/call` interception (`--guard-mcp`) | **60.45 - 61.64 us** / call (ref: `47.15 us`) | **16,222 - 16,541 calls/sec** |
+| **3. Python <-> C23 SHM IPC** | Lock-free 33,152B ring buffer (`--bench-shm`, cap + ref) | **865.4 - 963.7 ns** / op (`p99: 900 - 1,600 ns`) | **1.04M - 1.16M ops/sec** |
+| **4. C23 <-> C23 SHM IPC** | Cross-process lock-free ring (`--bench-shm`, cap + ref) | **142.95 - 155.54 ns** mean (`p99: 200 ns`) | **6.43M - 7.00M ops/sec** |
+| **5. Native C23 In-Process Floor** | Compiled C23 filesystem membrane check (`--emit-c`) | **225.26 ns** / op (ref: `232.58 ns`) | **4,400,000 ops/sec** |
+| **6. Offline Merkle Replay (`E_up`)** | Full chain + state replay + `O(log N)` proof (`cqur-replay`) | **27.38 us** / receipt (`N=1,000`) | **36,523 receipts/sec** |
 
 ---
 
@@ -51,10 +54,12 @@ Run `cqurc --bench` on any machine to reproduce all three execution tiers:
 2. **Multi-Target Backends:**
    * `--guard-mcp "<cmd>"`: Live stdio JSON-RPC 2.0 firewall that hides unauthorized tools from `tools/list` and blocks out-of-policy `tools/call` requests.
    * `--emit-c <out.c>`: Zero-allocation native C23 code generator.
+   * `--emit-shm-c <out.c>` & `--bench-shm`: Lock-free 33,152-byte SPSC shared-memory C23 reference monitor (Win32 CNG + POSIX pure-C23 FIPS 180-4 SHA-256).
    * `--emit-mcp <out.py>`: Standalone Python MCP bridge generator.
    * `--emit-blood <out.blood>`: Algebraic effect handler emitter.
-3. **Tamper-Evident Audit Chain:**
-   * `--audit <log.jsonl>` & `--verify-audit <log.jsonl>`: Hash-chained `SHA-256` execution receipts (`SEALED`, `DENIED`, `ROOT_ESCAPE`, `REFRACTORY`).
+3. **Ascending Merkle-Chained Audit Ledger & Offline Replay (`C-qUR-Merkle.v1`):**
+   * `--audit <log.jsonl>` & `--verify-audit <log.jsonl>`: `E_up` Merkle-chained `SHA-256` execution receipts (`ALLOWED`, `SEALED`, `DENIED`, `ROOT_ESCAPE`, `REFRACTORY`) capturing pre-execution capability state.
+   * `cqur-replay <log-or-hash>` / `cqurc --replay <log-or-hash>`: Offline deterministic replay verifier with `O(log N)` Merkle inclusion proofs and forged-state detection.
 
 ---
 
@@ -68,9 +73,11 @@ Run `cqurc --bench` on any machine to reproduce all three execution tiers:
 
 ---
 
-## Formal Specification
+## Documentation, Whitepaper & Formal Specification
 
-See [SPEC.md](SPEC.md) for the formal EBNF grammar, H-01--H-05 invariant axioms, and SHA-256 receipt chain formula (cqurc --preset blender --ir).
+* [WHITEPAPER.md](WHITEPAPER.md) -- **Bounded Latent Autonomy** (Whitepaper v1.2, architecture, SHM ABI, Merkle ledger, empirical `p99` tables, security boundaries, worked trace).
+* [SPEC.md](SPEC.md) -- Formal EBNF grammar, `H-00`..`H-05` invariant axioms, `C-qUR-IR.v0.1` schema, SHM binary ABI, and `C-qUR-Merkle.v1` ledger spec.
+* [BENCHMARKS.md](BENCHMARKS.md) -- Multi-preset `p50`/`p95`/`p99` benchmarks, hostile SHM fuzzing matrix, and self-hosted closed-loop velocity scorecard.
 
 ## License
 

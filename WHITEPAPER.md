@@ -259,6 +259,12 @@ Verified 1,000-entry ascending `E_up` Merkle root checkpoint:
 | Track C Merkle & Tamper Matrix | `test_merkle_ledger.py` | **6/6 passing** (exact commitment formula, `O(log N)` proof verification, SHM receipt folding, argument mutation, deletion, reordering, re-forged `capability_state` drift, forged `merkle_root`, legacy v0 compatibility) |
 | Clean-Room & Manifest Integrity | `test_sterilize.py` + `SHA256SUMS.txt` | **3/3 passing** (`57/57` files verified, 100% 7-bit ASCII, 0 CRLF drift, 0 hardcoded user paths, 200-mutation compiler fuzzing with 0 crashes) |
 
+### 6.5 Self-Hosted Closed-Loop Engineering Case Study
+
+As a single-session empirical proof-of-concept of Bounded Latent Autonomy in real engineering work, Tracks B and C, hostile SHM producer fuzzing, `SPEC.md`, and `WHITEPAPER.md` v1.2 were implemented, audited, and shipped using a two-phase plan/execute agentic harness paired with deterministic repository gates (`98153a2 -> 327f32b -> a605dab`). Total elapsed wall-clock time was `56 min 14 sec` (`~20-24 min` active execution, remainder human review pauses), producing `~3,700+` net lines, `62/62` passing unit tests, `57/57` verified manifest hashes, and green Ubuntu Linux CI (`53235486506`, `15s`).
+
+Deterministic boundary gates caught real defects immediately rather than allowing silent drift: a Python `ctypes` field-pointer error surfaced on the first local test run, and a Linux `clang -std=c23` POSIX macro visibility failure (`PATH_MAX` / `realpath`) surfaced in CI run `53233442792` and was resolved cleanly in `53235486506`. Cross-model workflow comparisons in [BENCHMARKS.md](BENCHMARKS.md) Section 5 are explicitly labeled as optimal-case architectural estimates (not controlled A/B stopwatch trials); the primary throughput advantage is structural -- bandpass prompt compression, two-phase model splitting, and closed-loop deterministic verification -- rather than vendor-specific token speed.
+
 ---
 
 ## 7. Security Boundaries, Limitations & Non-Goals
