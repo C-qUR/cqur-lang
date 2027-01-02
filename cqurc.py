@@ -14,6 +14,7 @@ from merkle_ledger import MerkleLedgerError, format_replay_report, replay_receip
 from parser import ParseError, Parser
 from redteam import run_redteam_gauntlet
 from shm_ipc import emit_c23_shm_monitor, format_shm_benchmark, run_shm_benchmark
+from sterilize_gate import format_sterilize_report, install_git_hooks, run_sterilize_gate
 from verify import run_self_test
 
 VERSION = "0.9.7"
@@ -29,7 +30,7 @@ def explain_ir(ir: dict) -> str:
 
 def _resolve_source(source: str | None, preset: str | None) -> str:
     if preset:
-        p_map = {"blender": "blender_guard.cqur", "fs": "fs_guard.cqur", "git": "git_audit.cqur", "mcp": "mcp_pipeline.cqur"}
+        p_map = {"blender": "blender_guard.cqur", "fs": "fs_guard.cqur", "git": "git_audit.cqur", "mcp": "mcp_pipeline.cqur", "sanitize": "repo_sanitize.cqur"}
         if preset in p_map:
             return ((REPO_DIR / "examples" / p_map[preset]) if (REPO_DIR / "examples" / p_map[preset]).exists() else (SHARED_DIR / "examples" / p_map[preset])).read_text(encoding="utf-8")
         if preset == "safe-default":
@@ -57,6 +58,8 @@ def main() -> int:
     ap.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output for --replay")
     ap.add_argument("--check", action="store_true", help="Verify H-01..H-05 invariants only")
     ap.add_argument("--self-test", action="store_true", help="Run built-in zero-trust deterministic self-verification suite")
+    ap.add_argument("--sterilize", action="store_true", help="Run native C-qUR H-00..H-05 clean-room repo sanitization gate (E_down/E_up)")
+    ap.add_argument("--install-hooks", action="store_true", help="Install local .git/hooks/pre-push enforcing cqurc --sterilize")
     ap.add_argument("--redteam", action="store_true", help="Run live adversarial attack gauntlet against the MCP firewall")
     ap.add_argument("--bench", action="store_true", help="Run 3-tier speed benchmark (Compiler IR, MCP Firewall, Native C23)")
     ap.add_argument("--bench-shm", action="store_true", help="Run Track B lock-free shared-memory IPC latency benchmark")
@@ -74,6 +77,23 @@ def main() -> int:
     ap.add_argument("--state", metavar="STATE_JSON", help="Persistent cross-process refractory state JSON")
     ap.add_argument("--audit", metavar="AUDIT_JSONL", help="Append hash-chained JSONL audit entries")
     args = ap.parse_args()
+
+    if args.install_hooks:
+        try:
+            hp = install_git_hooks(REPO_DIR)
+            print(f"HOOK_INSTALLED: {hp}")
+            return 0
+        except Exception as exc:
+            print(f"[C-qUR-HOOK-ERR] {exc}", file=sys.stderr)
+            return 2
+
+    if args.sterilize:
+        rep = run_sterilize_gate(REPO_DIR, audit_path=args.audit)
+        if args.as_json:
+            print(json.dumps(rep, indent=2, sort_keys=True))
+        else:
+            print(format_sterilize_report(rep))
+        return 0 if rep["sealed"] else 2
 
     if args.self_test or args.source == "verify":
         return run_self_test(verbose=True)

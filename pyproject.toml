@@ -21,7 +21,7 @@ py-modules = [
     "ast_nodes", "auto_guard", "bench_runner", "demo_report", "bandpass_checker", "blood_emitter",
     "c23_emitter", "c23_runtime", "cqurc", "hopper_runner",
     "hopperc", "lexer", "mcp_bridge", "mcp_proxy", "merkle_ledger", "parser",
-    "redteam", "seal_compiler", "shm_ipc", "tokens", "verify"
+    "redteam", "seal_compiler", "shm_ipc", "sterilize_gate", "tokens", "verify"
 ]
 
 [tool.setuptools.data-files]
@@ -29,7 +29,8 @@ py-modules = [
     "examples/blender_guard.cqur",
     "examples/fs_guard.cqur",
     "examples/git_audit.cqur",
-    "examples/mcp_pipeline.cqur"
+    "examples/mcp_pipeline.cqur",
+    "examples/repo_sanitize.cqur"
 ]
 
 [project.urls]

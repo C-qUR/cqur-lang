@@ -38,6 +38,34 @@ class TestSterilizationAudit(unittest.TestCase):
         self.assertIn(h, emit_mcp_bridge(ir))
         self.assertIn(h, emit_blood(ir))
 
+    def test_04_native_cqur_sterilize_gate_and_adversarial_rejection(self):
+        from sterilize_gate import run_sterilize_gate
+
+        live = run_sterilize_gate(Path("."))
+        self.assertTrue(live["sealed"], f"Live sterilize gate failed: {live['violations']}")
+        self.assertEqual(live["files_scanned"], live["files_consumed"])
+        self.assertEqual(len(live["merkle_root"]), 64)
+        self.assertEqual(live["max_heat"], 10)
+
+        cli = subprocess.run([sys.executable, "cqurc.py", "--sterilize"], capture_output=True, text=True, check=True)
+        self.assertIn("STERILIZE_SEALED", cli.stdout)
+
+        with tempfile.TemporaryDirectory(dir=".") as td:
+            tdp = Path(td)
+            cases = [
+                ("bad_ascii.txt", b"ok\xc3\xa9\n", "H-00_NON_ASCII"),
+                ("bad_crlf.txt", b"line1\r\nline2\n", "H-00_CRLF_DRIFT"),
+                ("bad_ent.txt", ("import " + "break_" + "glass.py\n").encode("ascii"), "H-01_COMMERCIAL_LEAK"),
+                ("bad_path.txt", ("C:\\" + "Users\\alice\\secret.txt\n").encode("ascii"), "H-02_LOCAL_PATH_LEAK"),
+                ("bad_secret.txt", ("tok=" + "gh" + "p_1234567890abcdef\n").encode("ascii"), "H-03_SECRET_LEAK"),
+            ]
+            for fname, content, exp_code in cases:
+                (tdp / fname).write_bytes(content)
+                rep = run_sterilize_gate(tdp, files=[fname], check_manifest=False)
+                self.assertFalse(rep["sealed"], f"Expected rejection for {fname}")
+                self.assertGreater(rep["max_heat"], 10)
+                self.assertIn(exp_code, [v["code"] for v in rep["violations"]])
+
 def test_04_blocks_duplicates_recursion_and_enforces_runtime_seal(self):
         dup = 'spec "D"\nmembrane M { allow band 0..1; }\nmembrane M { allow band 0..1; }\natom A { b: Slice<u8,1..8>, band: Band<0>, }\nverb v(a: linear A) -> Sealed @band(0) @uses(M) { a |> seal(bytes > 0) }'
         with self.assertRaises(InvariantError) as c1:

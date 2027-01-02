@@ -4,7 +4,7 @@ from pathlib import Path
 class TestGovernanceExamples(unittest.TestCase):
     def test_01_all_examples_compile_across_c23_mcp_and_blood(self):
         examples = sorted(Path("examples").glob("*.cqur"))
-        self.assertEqual(len(examples), 4)
+        self.assertEqual(len(examples), 5)
         cc = shutil.which("cl") or shutil.which("clang") or shutil.which("gcc")
         with tempfile.TemporaryDirectory(dir=".") as td:
             tdp = Path(td)
