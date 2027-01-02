@@ -1,11 +1,12 @@
-import shutil, subprocess, sys, tempfile, unittest
+import subprocess, sys, tempfile, unittest
 from pathlib import Path
+from shm_ipc import compile_c23_binary, find_c23_toolchain
 
 class TestGovernanceExamples(unittest.TestCase):
     def test_01_all_examples_compile_across_c23_mcp_and_blood(self):
         examples = sorted(Path("examples").glob("*.cqur"))
         self.assertEqual(len(examples), 5)
-        cc = shutil.which("cl") or shutil.which("clang") or shutil.which("gcc")
+        tc = find_c23_toolchain()
         with tempfile.TemporaryDirectory(dir=".") as td:
             tdp = Path(td)
             good_in = tdp / "valid_input.txt"
@@ -15,17 +16,13 @@ class TestGovernanceExamples(unittest.TestCase):
                 subprocess.run([sys.executable, "cqurc.py", str(ex), "--emit-c", str(c_out)], check=True, stdout=subprocess.DEVNULL)
                 subprocess.run([sys.executable, "cqurc.py", str(ex), "--emit-mcp", str(tdp / f"{ex.stem}.py")], check=True, stdout=subprocess.DEVNULL)
                 subprocess.run([sys.executable, "cqurc.py", str(ex), "--emit-blood", str(tdp / f"{ex.stem}.blood")], check=True, stdout=subprocess.DEVNULL)
-                if cc and sys.platform == "win32":
-                    exe = tdp / f"{ex.stem}.exe"
-                    if cc.lower().endswith("cl.exe"):
-                        subprocess.run([cc, "/nologo", "/std:c11", f"/Fo:{tdp}\\{ex.stem}.obj", f"/Fe:{exe}", str(c_out), "bcrypt.lib"], check=True, stdout=subprocess.DEVNULL)
-                    else:
-                        subprocess.run([cc, "-std=c2x", "-O2", str(c_out), "-lbcrypt", "-o", str(exe)], check=True)
+                if tc is not None:
+                    out_exe = tdp / (f"{ex.stem}.exe" if sys.platform == "win32" else ex.stem)
+                    exe = compile_c23_binary(c_out.read_text(encoding="ascii"), out_exe)
                     ok_run = subprocess.run([str(exe), str(good_in)], capture_output=True, text=True, check=True)
                     self.assertIn("SEALED", ok_run.stdout)
-                    bad_run = subprocess.run([str(exe), r"C:\Windows\System32\drivers\etc\hosts"], capture_output=True, text=True)
+                    bad_run = subprocess.run([str(exe), r"C:\Windows\System32\drivers\etc\hosts" if sys.platform == "win32" else "/etc/passwd"], capture_output=True, text=True)
                     self.assertNotEqual(bad_run.returncode, 0)
-
 
     def test_demo_and_audit_report(self):
         import io, json, subprocess, sys, tempfile
