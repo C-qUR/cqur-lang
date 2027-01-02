@@ -29,7 +29,7 @@ def _compute_ir_sha256(ir_body: Dict[str, Any]) -> str:
     return hashlib.sha256(canon).hexdigest()
 
 
-from policy_core import membrane_band_decision, resolve_ir_policy
+from policy_core import is_path_within_roots, membrane_band_decision, resolve_ir_policy
 
 def _membrane_permits_band(m: Dict[str, Any], band: int) -> Tuple[bool, bool]:
     return membrane_band_decision(m, band)
@@ -107,7 +107,7 @@ def attenuate_ir(
         resolved_sub_roots = []
         for sr in sub_roots:
             real_sr = os.path.realpath(sr)
-            if parent_roots and not any(os.path.commonpath([real_sr, pr]) == pr for pr in parent_roots):
+            if parent_roots and not is_path_within_roots(real_sr, parent_roots):
                 raise AttenuationError(
                     "H-02",
                     f"ATTENUATION_ROOT_ESCAPE: sub_root '{real_sr}' escapes parent roots {parent_roots}",
@@ -190,8 +190,10 @@ def verify_attenuation_lineage(parent_ir: Dict[str, Any], child_ir: Dict[str, An
     p_roots = _effective_roots(parent_ir)
     c_roots = _effective_roots(child_ir)
     if p_roots:
+        if not c_roots:
+            raise AttenuationError("H-02", "ATTENUATION_ROOT_ESCAPE: child policy dropped parent root containment")
         for cr in c_roots:
-            if not any(os.path.commonpath([cr, pr]) == pr for pr in p_roots):
+            if not is_path_within_roots(cr, p_roots):
                 raise AttenuationError("H-02", f"ATTENUATION_ROOT_ESCAPE: child root '{cr}' escapes parent roots")
 
     p_tools = _effective_tools(parent_ir)

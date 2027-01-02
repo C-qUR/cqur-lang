@@ -201,8 +201,7 @@ def main() -> int:
             print(f"C-qUR-BUNDLE-OK: {ir['spec_id']} (ir={ir['ir_sha256'][:16]})")
             return 0
         if args.guard_mcp:
-            run_mcp_proxy(ir, shlex.split(args.guard_mcp, posix=(sys.platform != "win32")), audit_path=args.audit, telemetry_url=(args.telemetry_url or None), endpoint_id=args.endpoint_id)
-            return 0
+            return run_mcp_proxy(ir, shlex.split(args.guard_mcp, posix=(sys.platform != "win32")), state_path=args.state, audit_path=args.audit, telemetry_url=(args.telemetry_url or None), endpoint_id=args.endpoint_id)
 
     if args.verify_audit:
         try:
@@ -355,7 +354,7 @@ def main() -> int:
     elif args.guard_mcp:
         try:
             gcmd = shlex.split(args.guard_mcp, posix=(sys.platform != "win32"))
-            return run_mcp_proxy(ir, gcmd, state_path=args.state, audit_path=args.audit)
+            return run_mcp_proxy(ir, gcmd, state_path=args.state, audit_path=args.audit, telemetry_url=(args.telemetry_url or None), endpoint_id=args.endpoint_id)
         except HopperRuntimeError as exc:
             print(str(exc), file=sys.stderr); return 2
     elif args.run:

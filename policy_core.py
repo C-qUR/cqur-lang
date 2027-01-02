@@ -17,6 +17,24 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 
+def is_path_within_roots(candidate: str, roots: List[str]) -> bool:
+    """Return True iff candidate resolves strictly within at least one root jail."""
+    if not roots:
+        return False
+    try:
+        cand_nc = os.path.normcase(os.path.realpath(candidate))
+    except Exception:
+        return False
+    for r in roots:
+        try:
+            r_nc = os.path.normcase(os.path.realpath(r))
+            if os.path.commonpath([cand_nc, r_nc]) == r_nc:
+                return True
+        except ValueError:
+            continue
+    return False
+
+
 def membrane_band_decision(m: Dict[str, Any], band: int) -> Tuple[bool, bool]:
     """Return (allowed, denied) for band under a single membrane declaration."""
     denied = band in m.get("denied_bands", [])

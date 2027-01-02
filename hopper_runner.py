@@ -2,6 +2,7 @@ import hashlib, json, os, subprocess
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from merkle_ledger import MerkleLedgerError, append_merkle_receipt, verify_merkle_ledger
+from policy_core import is_path_within_roots
 
 class HopperRuntimeError(RuntimeError):
     pass
@@ -65,7 +66,7 @@ def run_governed_pipeline(ir: Dict[str, Any], input_path: str, mcp_cmd: Optional
         inc = ir["intakes"][0]
         real_in = os.path.realpath(input_path)
         roots = [os.path.realpath(r) for r in inc.get("root_paths", [])]
-        if roots and not any(os.path.commonpath([real_in, r]) == r for r in roots):
+        if roots and not is_path_within_roots(real_in, roots):
             raise HopperRuntimeError(f"[H-02 ROOT_ESCAPE] '{real_in}' escapes membrane roots {roots}")
         raw = Path(real_in).read_bytes()
         byte_len = len(raw)

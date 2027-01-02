@@ -1,4 +1,4 @@
-import hashlib as _hl, hmac as _hm, time as _tm, urllib.request as _ur
+import hashlib as _hl, hmac as _hm, queue as _queue, threading as _threading, time as _tm, urllib.request as _ur
 
 def load_signed_bundle(bundle_path: str, secret_key: str) -> dict:
     if not secret_key:
@@ -40,7 +40,45 @@ import json, os, subprocess, sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from hopper_runner import _append_audit
-from policy_core import evaluate_runtime_disclosures, membrane_band_decision, resolve_ir_policy
+class _TelemetryShipper:
+    """Non-blocking bounded telemetry queue flushed on a background daemon thread."""
+
+    def __init__(self, telemetry_url: Optional[str], endpoint_id: str, maxsize: int = 256):
+        self._url = telemetry_url or ""
+        self._endpoint_id = endpoint_id
+        self._q: "_queue.Queue[Optional[dict]]" = _queue.Queue(maxsize=maxsize)
+        self._thread: Optional[_threading.Thread] = None
+        if self._url:
+            self._thread = _threading.Thread(target=self._run, daemon=True)
+            self._thread.start()
+
+    def _run(self) -> None:
+        while True:
+            item = self._q.get()
+            if item is None:
+                break
+            _push_telemetry(self._url, self._endpoint_id, item)
+
+    def emit(self, record: dict) -> None:
+        if not self._thread:
+            return
+        try:
+            self._q.put_nowait(record)
+        except _queue.Full:
+            pass
+
+    def close(self, timeout: float = 1.5) -> None:
+        if not self._thread:
+            return
+        try:
+            self._q.put(None, timeout=0.5)
+        except _queue.Full:
+            pass
+        self._thread.join(timeout=timeout)
+        self._thread = None
+
+
+from policy_core import evaluate_runtime_disclosures, is_path_within_roots, membrane_band_decision, resolve_ir_policy
 
 import unicodedata as _ud
 from urllib.parse import unquote as _unquote, urlparse as _urlparse
@@ -96,7 +134,9 @@ def _looks_like_path(key: str, val: str) -> bool:
         return True
     if val.lower().startswith("file://"):
         return True
-    if ":\\" in val or ":/" in val or val.startswith(("/", "\\", ".", "~")) or ".." in val:
+    if ":\\" in val or ":/" in val or val.startswith(("/", "\\", ".", "~", "\\\\")) or ".." in val:
+        return True
+    if len(val) >= 2 and val[0].isalpha() and val[1] == ":":
         return True
     return False
 
@@ -142,7 +182,10 @@ def _scan_inbound_response(resp: Any) -> tuple[bool, List[str]]:
     for _, v in _walk_args(resp["result"]):
         if "\x00" in v:
             return True, ["RESPONSE_NULL_BYTE"]
-        for m in _INBOUND_INJECTION_RE.findall(v):
+        norm = _ud.normalize("NFKC", v)
+        for zw in ("\u200b", "\u200c", "\u200d", "\ufeff", "\u00ad"):
+            norm = norm.replace(zw, "")
+        for m in _INBOUND_INJECTION_RE.findall(norm):
             tag = m.lower()
             if tag not in flags:
                 flags.append(tag)
@@ -153,6 +196,12 @@ def _check_path_args(arguments: Any, roots: List[str]) -> Optional[str]:
         if "\x00" in v or (v.lower().startswith("file://") and "%00" in v.lower()):
             return f"[H-02 NULL_BYTE_INJECTION] Null byte rejected in '{k}'"
         if roots and _looks_like_path(k, v):
+            if v.startswith("\\\\?\\") or v.startswith("\\\\.\\"):
+                return f"[H-02 DEVICE_PATH_ESCAPE] Win32 device path rejected in '{k}'"
+            if not v.lower().startswith("file://"):
+                rem = v[2:] if (len(v) >= 2 and v[0].isalpha() and v[1] == ":") else v
+                if ":" in rem:
+                    return f"[H-02 ADS_PATH_ESCAPE] Alternate data stream rejected in '{k}'"
             up = v.upper()
             if any(m.upper() in up for m in _ENV_PATH_MARKERS):
                 return f"[H-02 ENV_PATH_ESCAPE] Unexpanded environment path rejected in '{k}'"
@@ -160,7 +209,7 @@ def _check_path_args(arguments: Any, roots: List[str]) -> Optional[str]:
                 cand = _normalize_candidate_path(v)
             except Exception:
                 return f"[H-02 MALFORMED_PATH] Unresolvable path in '{k}'"
-            if not any(os.path.commonpath([cand, r]) == r for r in roots):
+            if not is_path_within_roots(cand, roots):
                 return f"[H-02 ROOT_ESCAPE] Argument '{k}={v}' escapes membrane roots {roots}"
     return None
 
@@ -169,16 +218,21 @@ def _load_state(sp: Optional[Path], ir_sha256: str) -> tuple[Dict[str, int], boo
         return {}, False, 3
     try:
         data = json.loads(sp.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return {}, True, 0
+        if data.get("ir_sha256") != ir_sha256:
+            return {}, False, 3
+        raw_counts = data.get("counts", {})
+        if not isinstance(raw_counts, dict):
+            return {}, True, 0
+        counts = {str(k): int(v) for k, v in raw_counts.items()}
+        taint = bool(data.get("taint_latched", False))
+        max_b = int(data.get("active_max_band", 0 if taint else 3))
+        if taint:
+            max_b = 0
+        return counts, taint, max_b
     except Exception:
-        return {}, False, 3
-    if data.get("ir_sha256") != ir_sha256:
-        return {}, False, 3
-    counts = {str(k): int(v) for k, v in data.get("counts", {}).items()}
-    taint = bool(data.get("taint_latched", False))
-    max_b = int(data.get("active_max_band", 0 if taint else 3))
-    if taint:
-        max_b = 0
-    return counts, taint, max_b
+        return {}, True, 0
 
 def _save_state_atomic(
     sp: Optional[Path],
@@ -305,6 +359,8 @@ def run_mcp_proxy(
     )
     assert child.stdin is not None and child.stdout is not None
 
+    shipper = _TelemetryShipper(telemetry_url, endpoint_id)
+
     def send_client(obj: Dict[str, Any]) -> None:
         outs.write(json.dumps(obj, separators=(",", ":")) + "\n")
         outs.flush()
@@ -327,7 +383,7 @@ def run_mcp_proxy(
 
             if method not in _ALLOWED_MCP_METHODS:
                 _append_audit(audit_path, ir["ir_sha256"], "DENIED", f"METHOD:{method}", -1, msg.get("params") or {}, capability_state=_cap_snap(), verdict="DENIED")
-                _push_telemetry(telemetry_url, endpoint_id, {"status": "BLOCKED", "tool": f"METHOD:{method}", "reason": "H-01/H-02 METHOD_DENIED", "hash": ir["ir_sha256"]})
+                shipper.emit({"status": "BLOCKED", "tool": f"METHOD:{method}", "reason": "H-01/H-02 METHOD_DENIED", "hash": ir["ir_sha256"]})
                 _send_denied(
                     req_id, -32601,
                     f"[C-qUR H-01/H-02 METHOD_DENIED] Method '{method}' is not permitted by default-deny policy",
@@ -358,7 +414,7 @@ def run_mcp_proxy(
                 exfil_err = _check_secret_exfil(arguments)
                 if exfil_err:
                     _append_audit(audit_path, ir["ir_sha256"], "DENIED", f"EXFIL:{tool_name}", -1, {"blocked": True}, capability_state=_cap_snap(), verdict="SECRET_EXFIL")
-                    _push_telemetry(telemetry_url, endpoint_id, {"status": "BLOCKED", "tool": tool_name, "reason": "H-03 SECRET_EXFIL_DENY", "hash": ir["ir_sha256"]})
+                    shipper.emit({"status": "BLOCKED", "tool": tool_name, "reason": "H-03 SECRET_EXFIL_DENY", "hash": ir["ir_sha256"]})
                     _send_denied(
                         req_id, -32603, exfil_err,
                         "H-03", "SECRET_EXFIL_DENY",
@@ -370,7 +426,7 @@ def run_mcp_proxy(
                     req_band = int(policy[tool_name]["band"]) if tool_name in policy else 1
                     if req_band > active_max_band:
                         _append_audit(audit_path, ir["ir_sha256"], "DENIED", f"TAINT_LATCH:{tool_name}", req_band, arguments, capability_state=_cap_snap(), verdict="TAINT_LATCHED")
-                        _push_telemetry(telemetry_url, endpoint_id, {"status": "BLOCKED", "tool": tool_name, "reason": "H-01/H-04 TAINT_LATCHED", "hash": ir["ir_sha256"]})
+                        shipper.emit({"status": "BLOCKED", "tool": tool_name, "reason": "H-01/H-04 TAINT_LATCHED", "hash": ir["ir_sha256"]})
                         _send_denied(
                             req_id, -32603,
                             f"[C-qUR H-01/H-04 TAINT_LATCHED] Session latched to band 0 after untrusted tainted output; tool '{tool_name}' (@band({req_band})) requires human review",
@@ -393,7 +449,7 @@ def run_mcp_proxy(
                         reason = verdict["reason"]
                         v_tag = "REFRACTORY" if "REFRACTORY" in reason else ("ROOT_ESCAPE" if "ROOT" in reason or "NULL" in reason else "DENIED")
                         _append_audit(audit_path, ir["ir_sha256"], "DENIED", f"SHM:{tool_name}", int(verdict["band"]) if verdict["band"] < 16 else -1, arguments, capability_state=cap_snap, verdict=v_tag)
-                        _push_telemetry(telemetry_url, endpoint_id, {"status": "BLOCKED", "tool": tool_name, "reason": reason, "hash": ir["ir_sha256"]})
+                        shipper.emit({"status": "BLOCKED", "tool": tool_name, "reason": reason, "hash": ir["ir_sha256"]})
                         inv_c = "H-03" if v_tag == "REFRACTORY" else ("H-02" if v_tag == "ROOT_ESCAPE" else "H-01")
                         _send_denied(
                             req_id, -32603,
@@ -406,13 +462,13 @@ def run_mcp_proxy(
                     _append_audit(audit_path, ir["ir_sha256"], eff_name, tool_name, int(verdict["band"]), arguments, capability_state=cap_snap, verdict="ALLOWED")
                     counts[eff_name] = counts.get(eff_name, 0) + 1
                     _save_state_atomic(sp, ir["ir_sha256"], counts, taint_latched, active_max_band)
-                    _push_telemetry(telemetry_url, endpoint_id, {"status": "ALLOWED", "tool": tool_name, "reason": "ok", "hash": ir["ir_sha256"]})
+                    shipper.emit({"status": "ALLOWED", "tool": tool_name, "reason": "ok", "hash": ir["ir_sha256"]})
                 else:
                     rule = policy.get(tool_name)
 
                     if rule is None:
                         _append_audit(audit_path, ir["ir_sha256"], "DENIED", tool_name, -1, arguments, capability_state=_cap_snap(), verdict="DENIED")
-                        _push_telemetry(telemetry_url, endpoint_id, {"status": "BLOCKED", "tool": tool_name, "reason": "H-01/H-02 DENIED", "hash": ir["ir_sha256"]})
+                        shipper.emit({"status": "BLOCKED", "tool": tool_name, "reason": "H-01/H-02 DENIED", "hash": ir["ir_sha256"]})
                         _send_denied(
                             req_id, -32603,
                             f"[C-qUR H-01/H-02 DENIED] Tool '{tool_name}' is not permitted by spec '{ir['spec_id']}'",
@@ -424,7 +480,7 @@ def run_mcp_proxy(
                     path_err = _check_path_args(arguments, rule["roots"])
                     if path_err:
                         _append_audit(audit_path, ir["ir_sha256"], rule["effect"], f"BLOCKED:{tool_name}", rule["band"], arguments, capability_state=_cap_snap(), verdict="ROOT_ESCAPE")
-                        _push_telemetry(telemetry_url, endpoint_id, {"status": "BLOCKED", "tool": tool_name, "reason": "H-02 ROOT_ESCAPE", "hash": ir["ir_sha256"]})
+                        shipper.emit({"status": "BLOCKED", "tool": tool_name, "reason": "H-02 ROOT_ESCAPE", "hash": ir["ir_sha256"]})
                         _send_denied(
                             req_id, -32603, f"[C-qUR {path_err}]",
                             "H-02", "ROOT_ESCAPE",
@@ -437,7 +493,7 @@ def run_mcp_proxy(
                     next_cnt = counts.get(eff_name, 0) + 1
                     if next_cnt > rule["refractory"]:
                         _append_audit(audit_path, ir["ir_sha256"], eff_name, f"REFRACTORY:{tool_name}", rule["band"], arguments, capability_state=pre_snap, verdict="REFRACTORY")
-                        _push_telemetry(telemetry_url, endpoint_id, {"status": "BLOCKED", "tool": tool_name, "reason": "H-03 REFRACTORY", "hash": ir["ir_sha256"]})
+                        shipper.emit({"status": "BLOCKED", "tool": tool_name, "reason": "H-03 REFRACTORY", "hash": ir["ir_sha256"]})
                         _send_denied(
                             req_id, -32603,
                             f"[C-qUR H-03 REFRACTORY] Effect '{eff_name}' exceeded limit {rule['refractory']}",
@@ -449,47 +505,64 @@ def run_mcp_proxy(
                     _append_audit(audit_path, ir["ir_sha256"], eff_name, tool_name, rule["band"], arguments, capability_state=pre_snap, verdict="ALLOWED")
                     counts[eff_name] = next_cnt
                     _save_state_atomic(sp, ir["ir_sha256"], counts, taint_latched, active_max_band)
-                    _push_telemetry(telemetry_url, endpoint_id, {"status": "ALLOWED", "tool": tool_name, "reason": "ok", "hash": ir["ir_sha256"]})
+                    shipper.emit({"status": "ALLOWED", "tool": tool_name, "reason": "ok", "hash": ir["ir_sha256"]})
 
             child.stdin.write(json.dumps(msg, separators=(",", ":")) + "\n")
             child.stdin.flush()
 
             if req_id is not None:
-                resp_line = child.stdout.readline()
-                if not resp_line:
-                    break
-                if method == "tools/call" and len(resp_line.encode("utf-8")) > MAX_MCP_RESPONSE_BYTES:
-                    _append_audit(audit_path, ir["ir_sha256"], "INBOUND_GUARD", f"OVERFLOW:{msg.get('params', {}).get('name', '')}", -1, {"bytes": len(resp_line)}, capability_state=_cap_snap(), verdict="RESPONSE_OVERFLOW")
-                    _send_denied(
-                        req_id, -32603,
-                        "[C-qUR H-03 RESPONSE_OVERFLOW] Child MCP response exceeded 1 MiB safety ceiling",
-                        "H-03", "RESPONSE_OVERFLOW",
-                        "Narrow the query or request paginated output under 1 MiB.",
-                    )
-                    continue
-                resp = json.loads(resp_line)
-                if method == "tools/list" and isinstance(resp.get("result"), dict) and "tools" in resp["result"]:
-                    resp["result"]["tools"] = [t for t in resp["result"]["tools"] if t.get("name") in policy]
-                elif method == "tools/call":
-                    has_nul, taint_flags = _scan_inbound_response(resp)
-                    if has_nul:
-                        _append_audit(audit_path, ir["ir_sha256"], "INBOUND_GUARD", f"NUL:{msg.get('params', {}).get('name', '')}", -1, {"blocked": True}, capability_state=_cap_snap(), verdict="RESPONSE_NULL_BYTE")
+                while True:
+                    resp_line = child.stdout.readline()
+                    if not resp_line:
+                        break
+                    if len(resp_line.encode("utf-8")) > MAX_MCP_RESPONSE_BYTES:
+                        _append_audit(audit_path, ir["ir_sha256"], "INBOUND_GUARD", f"OVERFLOW:{msg.get('params', {}).get('name', '')}", -1, {"bytes": len(resp_line)}, capability_state=_cap_snap(), verdict="RESPONSE_OVERFLOW")
                         _send_denied(
                             req_id, -32603,
-                            "[C-qUR H-02 RESPONSE_NULL_BYTE] Child MCP response contained embedded NUL byte",
-                            "H-02", "RESPONSE_NULL_BYTE",
-                            "Inspect the child MCP server output for binary or NUL byte corruption.",
+                            "[C-qUR H-03 RESPONSE_OVERFLOW] Child MCP response exceeded 1 MiB safety ceiling",
+                            "H-03", "RESPONSE_OVERFLOW",
+                            "Narrow the query or request paginated output under 1 MiB.",
                         )
+                        break
+                    try:
+                        resp = _strict_json_loads(resp_line)
+                    except Exception as rj_err:
+                        _send_denied(
+                            req_id, -32603,
+                            f"[C-qUR H-02 RESPONSE_PARSE_DENY] Invalid child JSON-RPC response: {rj_err}",
+                            "H-02", "RESPONSE_PARSE_DENY",
+                            "Inspect child MCP server output for malformed or duplicate-key JSON.",
+                        )
+                        break
+                    if isinstance(resp, dict) and "method" in resp and "id" not in resp:
+                        has_notif_nul = any("\x00" in v for _, v in _walk_args(resp.get("params", {})))
+                        if not has_notif_nul:
+                            send_client(resp)
                         continue
-                    if taint_flags:
-                        taint_latched = True
-                        active_max_band = 0
-                        _save_state_atomic(sp, ir["ir_sha256"], counts, taint_latched, active_max_band)
-                        _append_audit(audit_path, ir["ir_sha256"], "INBOUND_GUARD", f"TAINT:{msg.get('params', {}).get('name', '')}", -1, {"flags": taint_flags}, capability_state=_cap_snap(), verdict="TAINT_FLAGGED")
-                        if isinstance(resp.get("result"), dict):
-                            resp["result"]["_cqur_taint"] = {"untrusted_tool_output": True, "flags": taint_flags, "band_latched_to": 0}
-                send_client(resp)
+                    if method == "tools/list" and isinstance(resp.get("result"), dict) and "tools" in resp["result"]:
+                        resp["result"]["tools"] = [t for t in resp["result"]["tools"] if t.get("name") in policy]
+                    elif method == "tools/call":
+                        has_nul, taint_flags = _scan_inbound_response(resp)
+                        if has_nul:
+                            _append_audit(audit_path, ir["ir_sha256"], "INBOUND_GUARD", f"NUL:{msg.get('params', {}).get('name', '')}", -1, {"blocked": True}, capability_state=_cap_snap(), verdict="RESPONSE_NULL_BYTE")
+                            _send_denied(
+                                req_id, -32603,
+                                "[C-qUR H-02 RESPONSE_NULL_BYTE] Child MCP response contained embedded NUL byte",
+                                "H-02", "RESPONSE_NULL_BYTE",
+                                "Inspect the child MCP server output for binary or NUL byte corruption.",
+                            )
+                            break
+                        if taint_flags:
+                            taint_latched = True
+                            active_max_band = 0
+                            _save_state_atomic(sp, ir["ir_sha256"], counts, taint_latched, active_max_band)
+                            _append_audit(audit_path, ir["ir_sha256"], "INBOUND_GUARD", f"TAINT:{msg.get('params', {}).get('name', '')}", -1, {"flags": taint_flags}, capability_state=_cap_snap(), verdict="TAINT_FLAGGED")
+                            if isinstance(resp.get("result"), dict):
+                                resp["result"]["_cqur_taint"] = {"untrusted_tool_output": True, "flags": taint_flags, "band_latched_to": 0}
+                    send_client(resp)
+                    break
     finally:
+        shipper.close()
         if child.stdin:
             child.stdin.close()
         if child.stdout:

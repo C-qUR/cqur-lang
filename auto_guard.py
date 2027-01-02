@@ -70,6 +70,8 @@ def default_client_configs() -> List[Path]:
         Path(appdata) / "Code" / "User" / "mcp.json" if appdata else None,
         home / "Library" / "Application Support" / "Code" / "User" / "mcp.json",
         home / ".config" / "Code" / "User" / "mcp.json",
+        home / ".gemini" / "antigravity" / "mcp_config.json",
+        home / ".codeium" / "windsurf" / "mcp_config.json",
         Path(appdata) / "anythingllm-desktop" / "storage" / "plugins" / "anythingllm_mcp_servers.json" if appdata else None,
     ]
     return [p for p in candidates if p is not None and p.exists()]

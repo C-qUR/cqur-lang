@@ -362,6 +362,8 @@ class ShmRingBridge:
             "receipt_sha256": rslot.receipt_sha256.split(b"\x00", 1)[0].decode("ascii", "replace"),
         }
         hdr.resp_tail = (rtail + 1) & 0xFFFFFFFF
+        if out["seq_id"] != seq and out["decision"] != DECISION_DENY_RING_FAULT:
+            raise ShmIpcError(f"SHM_SEQ_MISMATCH: expected seq {seq}, got {out['seq_id']}")
         return out
 
     def submit_fast_allow_check(self, tool_bytes: bytes, path_bytes: bytes = b"") -> int:
@@ -721,6 +723,7 @@ static bool cqur_path_within_canonical_root(const char* path, const char* canon_
     if (!cqur_strip_and_decode_file_uri(path, decoded, sizeof(decoded), true)) return false;
     if (!cqur_resolve_win32_final(decoded, rp)) return false;
     if (_strnicmp(rp, canon_root, rlen) != 0) return false;
+    if (rlen > 0 && (canon_root[rlen - 1] == '\\' || canon_root[rlen - 1] == '/')) return true;
     return rp[rlen] == '\0' || rp[rlen] == '\\' || rp[rlen] == '/';
 }
 
@@ -901,6 +904,7 @@ static bool cqur_path_within_canonical_root(const char* path, const char* canon_
     if (!cqur_strip_and_decode_file_uri(path, decoded, sizeof(decoded), false)) return false;
     if (!cqur_resolve_posix_final(decoded, rp)) return false;
     if (strncmp(rp, canon_root, rlen) != 0) return false;
+    if (rlen > 0 && canon_root[rlen - 1] == '/') return true;
     return rp[rlen] == '\0' || rp[rlen] == '/';
 }
 
@@ -1077,9 +1081,18 @@ def emit_c23_shm_monitor(ir: Dict[str, Any]) -> str:
         "    size_t canon_root_lens[CQUR_ROOT_COUNT > 0 ? CQUR_ROOT_COUNT : 1];",
         "    uint32_t active_roots = 0u;",
         "    for (uint32_t i = 0; i < CQUR_ROOT_COUNT; ++i) {",
-        "        if (cqur_canonicalize_root(CQUR_RAW_ROOTS[i], canon_roots[active_roots], &canon_root_lens[active_roots])) {",
-        "            active_roots++;",
+        "        if (!cqur_canonicalize_root(CQUR_RAW_ROOTS[i], canon_roots[active_roots], &canon_root_lens[active_roots])) {",
+        "            CQUR_STORE_REL32(&reg->header.ring_fault, 1u);",
+        "            CQUR_STORE_REL32(&reg->header.shutdown_flag, 1u);",
+        '            fprintf(stderr, "SHM_ROOT_INIT_FAILED\\n");',
+        "#if defined(_WIN32)",
+        "            cqur_close_shm(reg, shm_handle);",
+        "#else",
+        "            cqur_close_shm(reg, shm_fd);",
+        "#endif",
+        "            return 7;",
         "        }",
+        "        active_roots++;",
         "    }",
         "",
         "    uint32_t effect_counts[CQUR_EFFECT_COUNT];",

@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import sys
 import time
 from datetime import datetime, timezone
@@ -257,84 +258,106 @@ def append_merkle_receipt(
     if not audit_path:
         return None
     ap = Path(audit_path)
-    cache_key = str(ap.resolve())
-    prev_entry_sha = GENESIS_ROOT
-    prev_root = GENESIS_ROOT
-    seq = 1
-    tree = _IncrementalMerkleTree()
-    inferred_counts: Dict[str, int] = {}
-
-    if ap.exists():
-        st = ap.stat()
-        cached = _LEDGER_TAIL_CACHE.get(cache_key)
-        if cached and cached[0] == st.st_size and cached[1] == st.st_mtime_ns:
-            _, _, seq, prev_entry_sha, prev_root, cached_tree, cached_counts = cached
-            tree = cached_tree.copy()
-            inferred_counts = dict(cached_counts)
-        else:
-            existing = [ln for ln in ap.read_text(encoding="utf-8").splitlines() if ln.strip()]
-            for ln in existing:
-                row = json.loads(ln)
-                prev_entry_sha = str(row["entry_sha256"])
-                seq = int(row["seq"]) + 1
-                if "receipt_hash" in row:
-                    prev_root = tree.append(str(row["receipt_hash"]))
-                else:
-                    prev_root = tree.append(prev_entry_sha)
-                row_verdict = row.get("verdict") or _default_verdict(str(row.get("effect", "")), str(row.get("tool", "")))
-                if row_verdict == "ALLOWED" and row.get("effect") not in ("DENIED", "SEAL"):
-                    eff_k = str(row["effect"])
-                    inferred_counts[eff_k] = inferred_counts.get(eff_k, 0) + 1
-
-    resolved_verdict = verdict or _default_verdict(effect_name, tool_name)
-    ts = timestamp or utc_timestamp()
-    if capability_state is None:
-        cap_state = _normalize_capability_state({"counts": inferred_counts, "ir_sha256": ir_sha256}, ir_sha256)
-    else:
-        cap_state = _normalize_capability_state(capability_state, ir_sha256)
-
-    action_hash = compute_action_hash(effect_name, tool_name, band, arguments, resolved_verdict)
-    receipt_hash = compute_receipt_hash(prev_root, ir_sha256, cap_state, action_hash, ts)
-    merkle_root = tree.append(receipt_hash)
-
-    rec: Dict[str, Any] = {
-        "ledger_version": LEDGER_VERSION,
-        "seq": seq,
-        "timestamp": ts,
-        "ir_sha256": ir_sha256,
-        "effect": effect_name,
-        "tool": tool_name,
-        "band": int(band),
-        "verdict": resolved_verdict,
-        "arguments": arguments,
-        "capability_state": cap_state,
-        "action_hash": action_hash,
-        "prev_root": prev_root,
-        "receipt_hash": receipt_hash,
-        "merkle_root": merkle_root,
-        "prev_sha256": prev_entry_sha,
-    }
-    rec["entry_sha256"] = hashlib.sha256(
-        json.dumps(rec, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    ).hexdigest()
-
     ap.parent.mkdir(parents=True, exist_ok=True)
-    with ap.open("a", encoding="utf-8", newline="\n") as fh:
-        fh.write(json.dumps(rec, sort_keys=True, separators=(",", ":"), ensure_ascii=True) + "\n")
-    st_after = ap.stat()
-    next_counts = dict(cap_state.get("counts", {}))
-    if resolved_verdict == "ALLOWED" and effect_name not in ("DENIED", "SEAL"):
-        next_counts[effect_name] = next_counts.get(effect_name, 0) + 1
-    _LEDGER_TAIL_CACHE[cache_key] = (
-        st_after.st_size,
-        st_after.st_mtime_ns,
-        seq + 1,
-        rec["entry_sha256"],
-        merkle_root,
-        tree.copy(),
-        next_counts,
-    )
-    return rec
+    lock_path = ap.with_suffix(ap.suffix + ".lock")
+    lock_fd: Optional[int] = None
+    for _ in range(50):
+        try:
+            lock_fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            break
+        except FileExistsError:
+            try:
+                if time.time() - lock_path.stat().st_mtime > 10.0:
+                    lock_path.unlink(missing_ok=True)
+                    continue
+            except OSError:
+                pass
+            time.sleep(0.01)
+    try:
+        cache_key = str(ap.resolve())
+        prev_entry_sha = GENESIS_ROOT
+        prev_root = GENESIS_ROOT
+        seq = 1
+        tree = _IncrementalMerkleTree()
+        inferred_counts: Dict[str, int] = {}
+
+        if ap.exists():
+            st = ap.stat()
+            cached = _LEDGER_TAIL_CACHE.get(cache_key)
+            if cached and cached[0] == st.st_size and cached[1] == st.st_mtime_ns:
+                _, _, seq, prev_entry_sha, prev_root, cached_tree, cached_counts = cached
+                tree = cached_tree.copy()
+                inferred_counts = dict(cached_counts)
+            else:
+                existing = [ln for ln in ap.read_text(encoding="utf-8").splitlines() if ln.strip()]
+                for ln in existing:
+                    row = json.loads(ln)
+                    prev_entry_sha = str(row["entry_sha256"])
+                    seq = int(row["seq"]) + 1
+                    if "receipt_hash" in row:
+                        prev_root = tree.append(str(row["receipt_hash"]))
+                    else:
+                        prev_root = tree.append(prev_entry_sha)
+                    row_verdict = row.get("verdict") or _default_verdict(str(row.get("effect", "")), str(row.get("tool", "")))
+                    if row_verdict == "ALLOWED" and row.get("effect") not in ("DENIED", "SEAL"):
+                        eff_k = str(row["effect"])
+                        inferred_counts[eff_k] = inferred_counts.get(eff_k, 0) + 1
+
+        resolved_verdict = verdict or _default_verdict(effect_name, tool_name)
+        ts = timestamp or utc_timestamp()
+        if capability_state is None:
+            cap_state = _normalize_capability_state({"counts": inferred_counts, "ir_sha256": ir_sha256}, ir_sha256)
+        else:
+            cap_state = _normalize_capability_state(capability_state, ir_sha256)
+
+        action_hash = compute_action_hash(effect_name, tool_name, band, arguments, resolved_verdict)
+        receipt_hash = compute_receipt_hash(prev_root, ir_sha256, cap_state, action_hash, ts)
+        merkle_root = tree.append(receipt_hash)
+
+        rec: Dict[str, Any] = {
+            "ledger_version": LEDGER_VERSION,
+            "seq": seq,
+            "timestamp": ts,
+            "ir_sha256": ir_sha256,
+            "effect": effect_name,
+            "tool": tool_name,
+            "band": int(band),
+            "verdict": resolved_verdict,
+            "arguments": arguments,
+            "capability_state": cap_state,
+            "action_hash": action_hash,
+            "prev_root": prev_root,
+            "receipt_hash": receipt_hash,
+            "merkle_root": merkle_root,
+            "prev_sha256": prev_entry_sha,
+        }
+        rec["entry_sha256"] = hashlib.sha256(
+            json.dumps(rec, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+
+        with ap.open("a", encoding="utf-8", newline="\n") as fh:
+            fh.write(json.dumps(rec, sort_keys=True, separators=(",", ":"), ensure_ascii=True) + "\n")
+        st_after = ap.stat()
+        next_counts = dict(cap_state.get("counts", {}))
+        if resolved_verdict == "ALLOWED" and effect_name not in ("DENIED", "SEAL"):
+            next_counts[effect_name] = next_counts.get(effect_name, 0) + 1
+        _LEDGER_TAIL_CACHE[cache_key] = (
+            st_after.st_size,
+            st_after.st_mtime_ns,
+            seq + 1,
+            rec["entry_sha256"],
+            merkle_root,
+            tree.copy(),
+            next_counts,
+        )
+        return rec
+    finally:
+        if lock_fd is not None:
+            os.close(lock_fd)
+            try:
+                lock_path.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def _resolve_expected_root(expect_root: str) -> str:
@@ -490,6 +513,10 @@ def verify_merkle_ledger(
             post_state = _advance_capability_state(cap_state, rec["effect"], rec["verdict"])
             expected_counts = post_state["counts"]
         else:
+            if merkle_entries > 0:
+                raise MerkleLedgerError(
+                    f"Ledger downgrade rejected at seq {seq}: legacy v0 entry inside v1 Merkle ledger"
+                )
             receipt_hashes.append(got_entry_sha)
             prev_root = tree.append(got_entry_sha)
 
