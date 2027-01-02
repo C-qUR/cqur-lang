@@ -1,6 +1,7 @@
 # C-qUR Language Formal Specification (`SPEC.md`)
 
-**Version:** 1.2 -- January 2027
+**Version:** 1.2 (`02715b3`) -- January 2027
+**Scope:** Compiled declarative policy DSL and deterministic user-space (Ring 3) stdio/SHM MCP reference monitor (not a general-purpose programming language, OS kernel module, or neural model).
 **Canonical IR Schema:** `C-qUR-IR.v0.1`
 **SHM Binary ABI:** `CQUR_SHM_MAGIC = 0x52555143`, version `1`, `33,152` bytes
 **Audit Ledger Schema:** `C-qUR-Merkle.v1`

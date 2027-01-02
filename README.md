@@ -2,9 +2,11 @@
 
 # C-qUR Language (`cqur-lang` v1.2.0)
 
-**Deterministic, capability-bounded governance compiler, sub-microsecond lock-free SHM IPC monitor, and offline Merkle-replay MCP proxy firewall for AI agents.**
+**Compiled declarative policy DSL (`C-qUR-IR.v0.1` lineage) and deterministic user-space (Ring 3) stdio/SHM MCP reference monitor for AI agents.**
 
-`cqurc` compiles declarative `.cqur` security policies into a verified intermediate representation (`C-qUR-IR`), enforcing static safety invariants (`H-01`-`H-05`) before an AI agent ever sees or invokes a tool--and logs tamper-evident `SHA-256` cryptographic receipts for every decision.
+`cqurc` compiles declarative `.cqur` security policies into a verified intermediate representation (`C-qUR-IR.v0.1`), enforcing static safety invariants (`H-01`-`H-05`) via object-capability membranes and linear types before an AI agent invokes a tool--and logs tamper-evident `SHA-256` cryptographic receipts for every decision.
+
+> **Scope & Ring 3 Mediation Notice (`02715b3`):** `cqur-lang` is a **policy DSL and deterministic Ring 3 stdio/SHM reference monitor**, not a general-purpose programming language, OS kernel module, or neural alignment model. Non-bypassability holds only when the AI host routes tool invocations exclusively through `cqurc --guard-mcp`. Child MCP processes remain bound to OS Job Objects / process groups but run with ambient user privileges unless externally sandboxed.
 
 ---
 
@@ -32,9 +34,9 @@ cqurc --restore-mcp   # Instant one-command rollback to original configs
 
 ---
 
-## Verified Performance (`AMD Ryzen 7 9850X3D`, Windows 11, MSVC `/std:clatest /O2`)
+## Verified Performance (`02715b3` | `AMD Ryzen 7 9850X3D`, Windows 11, MSVC `/std:clatest /O2`)
 
-Run `cqurc --bench` or `cqurc --bench-shm` on any machine to reproduce these tiers (full multi-preset `p50`/`p95`/`p99` tables in [BENCHMARKS.md](BENCHMARKS.md)):
+Run `python cqurc.py --bench`, `python cqurc.py --preset blender --bench-shm`, or `python cqurc.py --preset mcp --bench-shm` on any Windows 11 workstation (e.g., `AMD Ryzen 7 5800X` / `9850X3D`) to reproduce these tiers (full multi-preset `p50`/`p95`/`p99` tables in [BENCHMARKS.md](BENCHMARKS.md)):
 
 | Tier | Workload | Latency | Throughput |
 | :--- | :--- | :--- | :--- |

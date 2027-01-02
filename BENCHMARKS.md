@@ -1,6 +1,6 @@
 # C-qUR (`cqur-lang`) Verified Benchmarks & Track A/B/C Checkpoints
 
-All measurements below are reproducible locally via `cqurc --bench`, `cqurc --bench-shm`, and `merkle_ledger.benchmark_merkle_ledger()`. Strict 7-bit ASCII, zero hardcoded user paths.
+All measurements below were captured at commit lineage through `02715b3` on `AMD Ryzen 7 9850X3D` (8C/16T), Windows 11 (`10.0.26300`), Python `3.12.10`, MSVC `19.44.35230` (`/std:clatest /O2`). They are reproducible locally on any Windows 11 workstation (such as `AMD Ryzen 7 5800X` or `9850X3D`) via `python cqurc.py --bench`, `python cqurc.py --preset blender --bench-shm`, `python cqurc.py --preset mcp --bench-shm`, and `merkle_ledger.benchmark_merkle_ledger()`. Strict 7-bit ASCII, zero hardcoded user paths.
 
 ---
 
