@@ -1,6 +1,6 @@
-[![PyPI](https://shields.io)](https://pypi.org) [![Verify](https://github.com)](https://github.com)
+[![PyPI](https://img.shields.io/pypi/v/cqur-lang)](https://pypi.org/project/cqur-lang/) [![Verify](https://github.com/C-qUR/cqur-lang/actions/workflows/verify.yml/badge.svg)](https://github.com/C-qUR/cqur-lang/actions/workflows/verify.yml)
 
-# C-qUR Language (`cqur-lang` v1.0.3)
+# C-qUR Language (`cqur-lang` v1.0.4)
 
 **Deterministic, capability-bounded governance compiler, sub-microsecond lock-free SHM IPC monitor, and offline Merkle-replay MCP proxy firewall for AI agents.**
 
@@ -16,11 +16,15 @@ Install the standalone wheel or source distribution:
 pip install cqur-lang
 ```
 
-Inspect and protect your local AI clients (`AnythingLLM`, `Claude Desktop`, `Cursor`, `VS Code`) in one command:
+Zero runtime dependencies. Works on Windows, macOS, and Linux -- **no C compiler required** (a C23 compiler is only used for optional sub-microsecond native/SHM acceleration).
+
+Check your system and protect local AI clients (`AnythingLLM`, `Claude Desktop`, `Cursor`, `VS Code`) in one minute:
 
 ```bash
-cqurc --redteam   # Launch 6 live adversarial attacks against the firewall
-cqurc --demo          # Live 3-second attack-block & audit simulation
+cqurc --doctor        # 2-second system check & AI client detection
+cqurc --demo          # Live attack-block & Merkle audit demo
+cqurc --redteam       # Launch 6 live adversarial attacks against the firewall
+cqurc --init          # Create a customizable starter cqur_policy.cqur
 cqurc --status        # Inspect detected MCP configs and protection coverage
 cqurc --auto-guard    # Back up configs (.bak) and wrap MCP servers with C-qUR policies
 cqurc --restore-mcp   # Instant one-command rollback to original configs
@@ -49,8 +53,8 @@ Run `cqurc --bench` or `cqurc --bench-shm` on any machine to reproduce these tie
    * **`H-01` Bandpass Monotonicity:** Prevents privilege escalation across capability bands (`0..3`).
    * **`H-02` Membrane Containment:** Restricts filesystem and asset paths strictly within declared root jails (`SceneReadJail`, `AssetQueryJail`, `DefaultJail`).
    * **`H-03` Refractory Rate Ceilings:** Enforces hard per-session call caps (`@refractory(N)`) against runaway agent loops.
-   * **`H-04` Linear Consumption Seals:** Guarantees single-use packet consumption (`Seal`) with zero double-spend or replay.
-   * **`H-05` Deterministic IR Hashing:** Binds every compiled policy to a canonical `IR-SHA256` fingerprint.
+   * **`H-04` Seal Boundary Crossing:** Any verb holding a `linear` parameter or executing `perform` must cross `seal(...)` with statically validated predicates over `{heat, bytes, band}`.
+   * **`H-05` Linear Resource Consumption:** At most one `linear` parameter per verb, entering as pipeline source and terminating on a consuming `seal` or `transform` stage.
 2. **Multi-Target Backends:**
    * `--guard-mcp "<cmd>"`: Live stdio JSON-RPC 2.0 firewall that hides unauthorized tools from `tools/list` and blocks out-of-policy `tools/call` requests.
    * `--emit-c <out.c>`: Zero-allocation native C23 code generator.
@@ -78,7 +82,7 @@ Run `cqurc --bench` or `cqurc --bench-shm` on any machine to reproduce these tie
 * [WHITEPAPER.md](WHITEPAPER.md) -- **Bounded Latent Autonomy** (Whitepaper v1.2, architecture, SHM ABI, Merkle ledger, empirical `p99` tables, security boundaries, worked trace).
 * [SPEC.md](SPEC.md) -- Formal EBNF grammar, `H-00`..`H-05` invariant axioms, `C-qUR-IR.v0.1` schema, SHM binary ABI, and `C-qUR-Merkle.v1` ledger spec.
 * [BENCHMARKS.md](BENCHMARKS.md) -- Multi-preset `p50`/`p95`/`p99` benchmarks, hostile SHM fuzzing matrix, and self-hosted closed-loop velocity scorecard.
-* [CITATION.cff](CITATION.cff) -- Academic/technical citation metadata (`cqur-lang` v1.0.3).
+* [CITATION.cff](CITATION.cff) -- Academic/technical citation metadata (`cqur-lang` v1.0.4).
 * Native self-hosting clean-room gate: `cqurc --sterilize` and `cqurc --install-hooks` (`examples/repo_sanitize.cqur`).
 
 ## License

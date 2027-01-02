@@ -1,6 +1,6 @@
 import argparse, json, shlex, sys
 from pathlib import Path
-from auto_guard import DEFAULT_POLICY, default_client_configs, inspect_mcp_status, restore_mcp_config, wrap_mcp_config
+from auto_guard import DEFAULT_POLICY, default_client_configs, inspect_mcp_status, restore_mcp_config, wrap_mcp_config, write_starter_policy
 from bandpass_checker import InvariantError, verify_and_lower
 from bench_runner import run_benchmark
 from demo_report import format_audit_report, run_demo
@@ -13,11 +13,11 @@ from mcp_proxy import run_mcp_proxy
 from merkle_ledger import MerkleLedgerError, format_replay_report, replay_receipt, verify_merkle_ledger
 from parser import ParseError, Parser
 from redteam import run_redteam_gauntlet
-from shm_ipc import emit_c23_shm_monitor, format_shm_benchmark, run_shm_benchmark
+from shm_ipc import emit_c23_shm_monitor, find_c23_toolchain, format_shm_benchmark, run_shm_benchmark
 from sterilize_gate import format_sterilize_report, install_git_hooks, run_sterilize_gate
 from verify import run_self_test
 
-VERSION = "1.0.3"
+VERSION = "1.0.4"
 REPO_DIR = Path(__file__).resolve().parent
 SHARED_DIR = Path(sys.prefix) / "share" / "cqur-lang"
 
@@ -48,6 +48,9 @@ def main() -> int:
     ap.add_argument("--bundle-key", default="", help="HMAC signing key for --bundle verification")
     ap.add_argument("--telemetry-url", default="", help="Enterprise collector base URL (e.g. http://127.0.0.1:8443)")
     ap.add_argument("--endpoint-id", default="local-endpoint", help="Endpoint identifier for --telemetry-url")
+    ap.add_argument("--doctor", action="store_true", help="Run a friendly system readiness check (no C compiler required)")
+    ap.add_argument("--init", nargs="?", const="cqur_policy.cqur", metavar="OUT_CQUR", help="Create a ready-to-customize starter .cqur policy file")
+    ap.add_argument("--force", action="store_true", help="Allow --init to overwrite an existing policy file")
     ap.add_argument("--status", action="store_true", help="Inspect detected MCP client configs and protection coverage")
     ap.add_argument("--auto-guard", action="store_true", help="Auto-discover and wrap MCP client configs with C-qUR policies")
     ap.add_argument("--restore-mcp", action="store_true", help="Restore original MCP client configs from .bak backups")
@@ -79,6 +82,58 @@ def main() -> int:
     ap.add_argument("--state", metavar="STATE_JSON", help="Persistent cross-process refractory state JSON")
     ap.add_argument("--audit", metavar="AUDIT_JSONL", help="Append hash-chained JSONL audit entries")
     args = ap.parse_args()
+
+    if args.init is not None:
+        try:
+            out_p = write_starter_policy(Path(args.init), force=args.force)
+            ir_init = verify_and_lower(Parser(tokenize(out_p.read_text(encoding="ascii"))).parse_program())
+            print(f"INIT_OK: {out_p} (IR-SHA256={ir_init['ir_sha256'][:12]})")
+            print(f"Next: cqurc {out_p} --check")
+            print(f'      cqurc {out_p} --guard-mcp "<your_mcp_server_command>"')
+            return 0
+        except (FileExistsError, LexerError, ParseError, InvariantError, OSError) as exc:
+            print(f"[C-qUR-INIT-ERR] {exc}", file=sys.stderr)
+            return 2
+
+    if args.doctor:
+        import platform
+        preset_names = ("blender", "fs", "git", "mcp", "sanitize", "safe-default")
+        presets_ok = 0
+        for pn in preset_names:
+            try:
+                _ = _resolve_source(None, pn)
+                presets_ok += 1
+            except Exception:
+                pass
+        st_rc = run_self_test(verbose=False)
+        audit_home = Path.home() / ".cqur"
+        audit_ok = True
+        try:
+            audit_home.mkdir(parents=True, exist_ok=True)
+            probe = audit_home / ".doctor_probe"
+            probe.write_bytes(b"ok")
+            probe.unlink()
+        except OSError:
+            audit_ok = False
+        tc = find_c23_toolchain()
+        cfgs = default_client_configs()
+        print(f"=== C-qUR Doctor (cqur-lang v{VERSION}) ===")
+        print(f"[OK]   Runtime: Python {platform.python_version()} on {platform.system()} {platform.release()}")
+        print(f"[{'OK' if presets_ok == len(preset_names) else 'FAIL'}] Presets: {presets_ok}/{len(preset_names)} built-in policies accessible")
+        print(f"[{'OK' if st_rc == 0 else 'FAIL'}] Self-verification: {'5/5' if st_rc == 0 else 'FAILED'} deterministic invariants passed")
+        print(f"[{'OK' if audit_ok else 'FAIL'}] Audit storage writable: {audit_home}")
+        if tc:
+            print(f"[OK]   Native C23 turbo acceleration: {tc[0]} available")
+        else:
+            print("[INFO] Native C23 compiler not detected (optional -- Python MCP firewall works 100% without one)")
+        print(f"[INFO] Detected AI client configs: {len(cfgs)}")
+        for cp in cfgs:
+            print(f"       - {cp}")
+        print("Next steps:")
+        print("  cqurc --demo         # Watch allowed vs blocked MCP attacks live")
+        print("  cqurc --init         # Create a starter cqur_policy.cqur file")
+        print("  cqurc --auto-guard   # Protect detected AI clients (reversible with --restore-mcp)")
+        return 0 if (st_rc == 0 and presets_ok == len(preset_names) and audit_ok) else 1
 
     if args.install_hooks:
         try:
@@ -193,7 +248,19 @@ def main() -> int:
         return 0
 
     if not args.source and not args.preset:
-        ap.error("the following arguments are required: source (or --preset)")
+        print(f"cqur-lang v{VERSION} -- Deterministic MCP Proxy Firewall & Governance Compiler")
+        print("Works out of the box on Windows, macOS, and Linux (zero runtime dependencies).")
+        print("")
+        print("Quickstart:")
+        print("  cqurc --doctor       Check your system & detect AI clients")
+        print("  cqurc --demo         Live allowed vs blocked attack demo")
+        print("  cqurc --redteam      Run 6 adversarial firewall attacks")
+        print("  cqurc --init         Create a starter cqur_policy.cqur file")
+        print("  cqurc --status       Inspect detected MCP client configs")
+        print("  cqurc --auto-guard   Protect Claude Desktop, Cursor, VS Code, AnythingLLM")
+        print("  cqurc --restore-mcp  Undo --auto-guard from .bak backups")
+        print("  cqurc --help         Show all commands and options")
+        return 0
 
     src_text = _resolve_source(args.source, args.preset)
     label = f"preset:{args.preset}" if args.preset else str(args.source)
