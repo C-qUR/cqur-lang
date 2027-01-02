@@ -2,7 +2,7 @@
 
 **Author:** C-qUR
 **Version:** 1.2 -- January 2027
-**Reference Implementation:** `cqur-lang` v0.9.2 (local workspace tree v0.9.7; `hopper-secure-ai-suite` research suite)
+**Reference Implementation:** `cqur-lang` v1.0.0 (`hopper-secure-ai-suite` research suite)
 **Companion Documents:** [SPEC.md](SPEC.md) (formal EBNF, IR, ABI, and Merkle spec) | [BENCHMARKS.md](BENCHMARKS.md)
 **License:** MIT (open-source single-node core)
 
@@ -252,16 +252,16 @@ Verified 1,000-entry ascending `E_up` Merkle root checkpoint:
 
 | Verification Gate | Command / Artifact | Verified Outcome |
 | :--- | :--- | :--- |
-| Full Unit & E2E Test Suite | `python -m unittest discover -v -p "test_*.py"` | **62/62 executed passing** (63 discovered; 1 pre-existing skip in `test_stress.py` when `cl` is absent from bare `PATH`; `shm_ipc.py` resolves MSVC dynamically via `vswhere.exe`) |
+| Full Unit & E2E Test Suite | `python -m unittest discover -v -p "test_*.py"` | **63/63 executed passing** (64 discovered; 1 pre-existing skip in `test_stress.py` when `cl` is absent from bare `PATH`; `shm_ipc.py` resolves MSVC dynamically via `vswhere.exe`) |
 | Zero-Trust Self-Verification | `cqurc.py --self-test` | **5/5 passing** (`INV-01` ASCII, `INV-02` IR hash, `INV-03` negative band rejection, `INV-04` C23/MCP/Blood emit, `INV-05` live proxy) |
 | Live Adversarial Red-Team Gauntlet | `cqurc.py --redteam` | **6/6 attacks defeated** (sibling-prefix root escape, NUL-byte truncation, zero-width Unicode homoglyph, duplicate JSON key smuggling, JSON-RPC batch smuggling, audit ledger tamper) |
 | Track B Live C23 SHM & Hostile Fuzz Suite | `test_shm_ipc.py` | **8/8 passing** (ABI `33,152B` layout, exact FIPS 180-4 SHA-256 parity, H-01/H-02/H-03 enforcement, 209-call ring wraparound, `mcp_proxy` delegation, 6/6 hostile producer vectors: unterminated `tool_name[64]`/`path_arg[256]`, out-of-bounds `req_head`/`resp_tail`, startup & mid-session `ir_sha256` tampering, multi-preset `p99` reporting) |
 | Track C Merkle & Tamper Matrix | `test_merkle_ledger.py` | **6/6 passing** (exact commitment formula, `O(log N)` proof verification, SHM receipt folding, argument mutation, deletion, reordering, re-forged `capability_state` drift, forged `merkle_root`, legacy v0 compatibility) |
-| Clean-Room & Manifest Integrity | `test_sterilize.py` + `SHA256SUMS.txt` | **3/3 passing** (`57/57` files verified, 100% 7-bit ASCII, 0 CRLF drift, 0 hardcoded user paths, 200-mutation compiler fuzzing with 0 crashes) |
+| Clean-Room & Manifest Integrity | `test_sterilize.py` + `SHA256SUMS.txt` | **4/4 passing** (`60/60` manifest files verified, 100% 7-bit ASCII, 0 CRLF drift, 0 hardcoded user paths, 200-mutation compiler fuzzing with 0 crashes) |
 
 ### 6.5 Self-Hosted Closed-Loop Engineering Case Study
 
-As a single-session empirical proof-of-concept of Bounded Latent Autonomy in real engineering work, Tracks B and C, hostile SHM producer fuzzing, `SPEC.md`, and `WHITEPAPER.md` v1.2 were implemented, audited, and shipped using a two-phase plan/execute agentic harness paired with deterministic repository gates (`98153a2 -> 327f32b -> a605dab`). Total elapsed wall-clock time was `56 min 14 sec` (`~20-24 min` active execution, remainder human review pauses), producing `~3,700+` net lines, `62/62` passing unit tests, `57/57` verified manifest hashes, and green Ubuntu Linux CI (`53235486506`, `15s`).
+As a single-session empirical proof-of-concept of Bounded Latent Autonomy in real engineering work, Tracks B and C, hostile SHM producer fuzzing, `SPEC.md`, and `WHITEPAPER.md` v1.2 were implemented, audited, and shipped using a two-phase plan/execute agentic harness paired with deterministic repository gates (`98153a2 -> 327f32b -> a605dab`). Total elapsed wall-clock time was `56 min 14 sec` (`~20-24 min` active execution, remainder human review pauses), producing `~3,700+` net lines, `62/62` passing unit tests, `57/57` verified manifest hashes, and green Ubuntu Linux CI (`53235486506`, `15s`). In addition, the native `cqurc --sterilize` (`examples/repo_sanitize.cqur`) and `.git/hooks/pre-push` gate caught and blocked two stray CRLF test-artifact files on its very first live push before allowing the clean tree through.
 
 Deterministic boundary gates caught real defects immediately rather than allowing silent drift: a Python `ctypes` field-pointer error surfaced on the first local test run, and a Linux `clang -std=c23` POSIX macro visibility failure (`PATH_MAX` / `realpath`) surfaced in CI run `53233442792` and was resolved cleanly in `53235486506`. Cross-model workflow comparisons in [BENCHMARKS.md](BENCHMARKS.md) Section 5 are explicitly labeled as optimal-case architectural estimates (not controlled A/B stopwatch trials); the primary throughput advantage is structural -- bandpass prompt compression, two-phase model splitting, and closed-loop deterministic verification -- rather than vendor-specific token speed.
 

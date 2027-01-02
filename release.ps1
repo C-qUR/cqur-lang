@@ -75,10 +75,6 @@ if (-not $SkipPyPI) {
     }
     if (-not $installed) { Remove-Item $tmp -Recurse -Force; throw "Timed out waiting for PyPI Simple CDN." }
     $smoke = (& "$tmp\Scripts\cqurc.exe" verify 2>&1 | Out-String) + "`r`n" + (& "$tmp\Scripts\cqurc.exe" --redteam 2>&1 | Out-String)
-    Remove-Item $tmp -Recurse -Force }
-    python -m venv $tmp
-    & "$tmp\Scripts\pip.exe" install --quiet --no-cache-dir "cqur-lang==$NewVersion"
-    $smoke = & "$tmp\Scripts\cqurc.exe" verify 2>&1 | Out-String
     Remove-Item $tmp -Recurse -Force
     Write-Host $smoke
     $smoke | Set-Clipboard

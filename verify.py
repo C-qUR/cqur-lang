@@ -12,7 +12,7 @@ from lexer import tokenize
 from mcp_bridge import emit_mcp_bridge
 from parser import Parser
 
-VERSION = "0.9.7"
+VERSION = "1.0.0"
 
 INVALID_BAND_POLICY = """spec "C-qUR.SelfTest.BandViolation.v1"
 membrane StrictJail { allow band 0..1; deny band 2..3; }

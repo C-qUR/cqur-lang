@@ -1,0 +1,21 @@
+cff-version: 1.2.0
+message: "If you use or adapt C-qUR (cqur-lang), its shared-memory reference monitor, or its Merkle replay ledger, please cite it using this metadata."
+title: "C-qUR (cqur-lang): Bounded Latent Autonomy, Sub-Microsecond Shared-Memory Mediation, and Offline Merkle Replay"
+authors:
+  - family-names: "Hornback"
+    given-names: "Caleb"
+    alias: "C-qUR"
+    orcid: "https://orcid.org/0009-0006-7374-5540"
+version: "1.0.0"
+date-released: "2027-01-01"
+license: "MIT"
+repository-code: "https://github.com/C-qUR/cqur-lang"
+url: "https://pypi.org/project/cqur-lang/"
+keywords:
+  - "C-qUR"
+  - "Bounded Latent Autonomy"
+  - "Model Context Protocol"
+  - "Reference Monitor"
+  - "Lock-Free Shared Memory IPC"
+  - "Merkle Audit Ledger"
+  - "Capability Security"
